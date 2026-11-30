@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import prisma from "./prisma";
 import { BRAND } from "./brand";
 import { unstable_cache } from "next/cache";
-import { bankCodes, intasendConfigured, intasendTestMode } from "./intasend";
+import { bankCodes, paystackConfigured, paystackTestMode } from "./paystack";
 
 /**
  * The school wallet. Money is added when it reaches the school's payment account, and teacher pay is taken from it.
@@ -27,7 +27,7 @@ export const lockWallet = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELEC
 
 /** Which payment provider the wallet is linked to. Until one is connected, the office records money in and out. */
 export function walletProvider() {
-  if (intasendConfigured()) return { connected: true as const, name: "IntaSend", test: intasendTestMode() };
+  if (paystackConfigured()) return { connected: true as const, name: "Paystack", test: paystackTestMode() };
   return { connected: false as const, name: null, test: false };
 }
 
@@ -49,16 +49,16 @@ export const WALLET_KIND_LABEL = {
   WITHDRAWAL: "Money taken out",
 } as const;
 
-/** Kenyan banks IntaSend can pay into, cached for a day. Null when IntaSend isn't connected or can't be reached. */
+/** Kenyan banks Paystack can pay into, cached for a day. Null when Paystack isn't connected or can't be reached. */
 export const cachedBankCodes = unstable_cache(
   async () => {
-    if (!intasendConfigured()) return null;
+    if (!paystackConfigured()) return null;
     try {
       return await bankCodes();
     } catch {
       return null;
     }
   },
-  ["intasend-bank-codes"],
+  ["paystack-bank-codes-ke"],
   { revalidate: 86_400 },
 );

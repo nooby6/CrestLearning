@@ -7,7 +7,7 @@ import { formatDate, formatMoney, fullName } from "@/lib/format";
 import { isEnded, lastEndedPeriod, periodLabel, periodSummary } from "@/lib/payouts";
 import { WALLET_KIND_LABEL, effectiveAmount, walletAccountName, walletBalance, walletMethodLabel, walletProvider } from "@/lib/wallet";
 import { syncWallet } from "@/lib/wallet-sync";
-import { availableBalance } from "@/lib/intasend";
+import { availableBalance } from "@/lib/paystack";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/primitives";
 import { CheckWalletStatus, WalletMoneyForm } from "@/components/wallet/WalletControls";
 
@@ -71,8 +71,8 @@ export default async function WalletPage() {
             </div>
             {provider.connected && (
               <div className="sm:col-span-2">
-                <dt className="text-navy-300">Balance at IntaSend{provider.test ? " (sandbox)" : ""}</dt>
-                <dd className="mt-0.5 font-semibold tabular-nums">{live === null ? "Couldn’t reach IntaSend just now" : formatMoney(live)}</dd>
+                <dt className="text-navy-300">Balance at Paystack{provider.test ? " (test mode)" : ""}</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums">{live === null ? "Couldn’t reach Paystack just now" : formatMoney(live)}</dd>
               </div>
             )}
           </dl>
@@ -103,7 +103,7 @@ export default async function WalletPage() {
           <div>
             <p className="font-semibold text-navy-900">Test mode: no real money moves</p>
             <p className="mt-1 leading-relaxed">
-              IntaSend is connected with test keys, so top-ups and teacher payments run in IntaSend’s sandbox. Switch to the live keys in Vercel when you’re
+              Paystack is connected with test keys, so top-ups and teacher payments are simulated. Switch to the live keys in Vercel when you’re
               ready to pay teachers for real.
             </p>
           </div>

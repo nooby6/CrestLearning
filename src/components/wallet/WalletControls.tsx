@@ -16,7 +16,7 @@ const METHODS = [
 ] as const;
 type Method = (typeof METHODS)[number]["value"];
 
-/** M-Pesa prompt to a phone; the money lands in the school's IntaSend account. */
+/** M-Pesa prompt to a phone; the money lands in the school's Paystack balance. */
 function MpesaTopUp() {
   const router = useRouter();
   const [amount, setAmount] = useState("");
@@ -36,7 +36,7 @@ function MpesaTopUp() {
         });
       }}
     >
-      <p className="text-sm text-navy-600">The phone gets an M-Pesa prompt. Once its owner enters their PIN, the money goes into the school’s IntaSend account and shows here.</p>
+      <p className="text-sm text-navy-600">The phone gets an M-Pesa prompt. Once its owner enters their PIN, the money goes into the school’s Paystack balance and shows here.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
           <span className="label">Amount (KES)</span>
@@ -54,7 +54,7 @@ function MpesaTopUp() {
   );
 }
 
-/** Settles anything IntaSend has finished. */
+/** Settles anything Paystack has finished. */
 export function CheckWalletStatus() {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -76,7 +76,7 @@ export function CheckWalletStatus() {
   );
 }
 
-/** Add money to the wallet, or take some out. With IntaSend connected, M-Pesa top-ups come first. */
+/** Add money to the wallet, or take some out. With Paystack connected, M-Pesa top-ups come first. */
 export function WalletMoneyForm({ mpesa = false }: { mpesa?: boolean }) {
   const router = useRouter();
   const [mode, setMode] = useState<"mpesa" | "in" | "out">(mpesa ? "mpesa" : "in");
@@ -192,7 +192,7 @@ export function PayFromWallet({
   amount: string;
   teacherName: string;
   disabledReason?: string;
-  /** Set when IntaSend is connected: where the money will actually go. */
+  /** Set when Paystack is connected: where the money will actually go. */
   destination?: string | null;
 }) {
   const router = useRouter();
@@ -204,7 +204,7 @@ export function PayFromWallet({
       disabled={pending || !!disabledReason}
       title={disabledReason}
       onClick={() =>
-        confirm(destination ? `Send ${amount} to ${teacherName} (${destination}) through IntaSend?` : `Pay ${amount} to ${teacherName} from the school wallet?`) &&
+        confirm(destination ? `Send ${amount} to ${teacherName} (${destination}) through Paystack?` : `Pay ${amount} to ${teacherName} from the school wallet?`) &&
         start(async () => {
           const r = await payFromWallet({ teacherId, periodStart });
           if (!r.ok) return void toast.error(r.error);
@@ -219,7 +219,7 @@ export function PayFromWallet({
 }
 
 /** Pays every teacher owed for the period in one go. */
-export function PayAllFromWallet({ periodStart, total, count, enough, viaIntaSend }: { periodStart: string; total: string; count: number; enough: boolean; viaIntaSend?: boolean }) {
+export function PayAllFromWallet({ periodStart, total, count, enough, viaProvider }: { periodStart: string; total: string; count: number; enough: boolean; viaProvider?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
@@ -228,7 +228,7 @@ export function PayAllFromWallet({ periodStart, total, count, enough, viaIntaSen
       className="btn-gold px-4 py-2.5 font-bold"
       disabled={pending || !enough}
       onClick={() =>
-        confirm(`${viaIntaSend ? "Send" : "Pay"} ${total} to ${count} ${count === 1 ? "teacher" : "teachers"} ${viaIntaSend ? "through IntaSend, to the M-Pesa numbers and bank accounts on their profiles" : "from the school wallet"}?`) &&
+        confirm(`${viaProvider ? "Send" : "Pay"} ${total} to ${count} ${count === 1 ? "teacher" : "teachers"} ${viaProvider ? "through Paystack, to the M-Pesa numbers and bank accounts on their profiles" : "from the school wallet"}?`) &&
         start(async () => {
           const r = await payAllFromWallet(periodStart);
           if (!r.ok) return void toast.error(r.error);

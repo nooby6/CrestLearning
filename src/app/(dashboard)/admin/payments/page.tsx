@@ -96,8 +96,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
           <Link href="/admin/wallet" className="text-sm font-semibold text-navy-100 underline decoration-gold-500 underline-offset-4 hover:text-white">
             Add money
           </Link>
-          {provider.connected && <span className="text-xs text-navy-200">via IntaSend{provider.test ? " · test mode" : ""}</span>}
-          {ended && payable.length > 0 && <PayAllFromWallet viaIntaSend={provider.connected} periodStart={period.start} total={formatMoney(payableTotal)} count={payable.length} enough={balance >= payableTotal} />}
+          {provider.connected && <span className="text-xs text-navy-200">via Paystack{provider.test ? " · test mode" : ""}</span>}
+          {ended && payable.length > 0 && <PayAllFromWallet viaProvider={provider.connected} periodStart={period.start} total={formatMoney(payableTotal)} count={payable.length} enough={balance >= payableTotal} />}
         </div>
       </div>
 
@@ -163,7 +163,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
                           className={clsx("flex flex-wrap items-center gap-x-4 gap-y-1 border-l-[3px] px-3 py-2 text-xs text-navy-700", x.sending ? "border-gold-500 bg-gold-50" : "border-emerald-600 bg-emerald-50/60")}
                         >
                           {x.sending ? (
-                            <span className="font-semibold text-gold-800">Sending {formatMoney(x.amount, r.currency)} through IntaSend…</span>
+                            <span className="font-semibold text-gold-800">Sending {formatMoney(x.amount, r.currency)} through Paystack…</span>
                           ) : (
                             <span className="font-semibold text-emerald-800">Paid {formatMoney(x.amount, r.currency)}</span>
                           )}
@@ -175,7 +175,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
                           </span>
                           {x.confirmedBy && <span className="text-navy-400">confirmed by {x.confirmedBy}</span>}
                           <span className="ml-auto">
-                            {x.viaProvider ? <span className="text-navy-400">Sent by IntaSend</span> : <UndoPayout id={x.id} amount={formatMoney(x.amount, r.currency)} />}
+                            {x.viaProvider ? <span className="text-navy-400">Sent by Paystack</span> : <UndoPayout id={x.id} amount={formatMoney(x.amount, r.currency)} />}
                           </span>
                         </div>
                       ))}

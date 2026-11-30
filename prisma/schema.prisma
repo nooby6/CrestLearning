@@ -129,8 +129,10 @@ model Teacher {
   payoutBank          String?
   payoutAccountName   String?
   payoutAccountNumber String?
-  /// IntaSend/PesaLink bank code for bank payouts.
+  /// Paystack bank code for bank payouts (from Paystack's list of Kenyan banks).
   payoutBankCode      String?
+  /// Paystack transfer recipient for the details above; cleared whenever they change.
+  paystackRecipient   String?
 
   subjects    TeacherSubject[]
   enrollments Enrollment[]
@@ -796,9 +798,9 @@ model WalletEntry {
   occurredAt  DateTime          @default(now())
   /// Money moved through the payment provider stays PENDING until the provider confirms it.
   status      WalletEntryStatus @default(COMPLETED)
-  /// "intasend" when the provider moved the money; null when the office recorded it.
+  /// "paystack" when the provider moved the money; null when the office recorded it.
   provider    String?
-  /// IntaSend invoice_id (top-ups) or tracking_id (payouts).
+  /// The Paystack reference the portal generated for this top-up or transfer.
   providerRef String?
   payoutId    Int?              @unique
   createdById String?
