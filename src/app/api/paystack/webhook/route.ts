@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { syncWallet } from "@/lib/wallet-sync";
+import { dropPaystackSnapshot } from "@/lib/wallet";
 import { validWebhook } from "@/lib/paystack";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,8 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
+  // Anything Paystack tells us about can change the balance, so the next look at the wallet asks Paystack afresh.
+  dropPaystackSnapshot();
   if (ref && (await prisma.walletEntry.count({ where: { provider: "paystack", providerRef: ref, status: "PENDING" } }))) await syncWallet({ ref });
   // Always 200 for a signed event, so Paystack doesn't keep retrying ones the portal doesn't use.
   return NextResponse.json({ ok: true });

@@ -7,8 +7,8 @@ import { assertRole } from "@/lib/auth";
 import { formatMoney } from "@/lib/format";
 import type { ActionResult } from "@/lib/validation";
 import { isEnded, periodContaining, periodLabel, periodSummary, unpaidLessons, type PayPeriod } from "@/lib/payouts";
-import { lockWallet, walletBalance, walletProvider } from "@/lib/wallet";
-import { PaystackError, createRecipient, kenyanMobile, mpesaCharge, paystackRef, transfer, type Destination } from "@/lib/paystack";
+import { currentBalance, dropPaystackSnapshot, lockWallet, walletBalance, walletProvider } from "@/lib/wallet";
+import { PaystackError, availableBalance, createRecipient, kenyanMobile, mpesaCharge, paystackRef, transfer, type Destination } from "@/lib/paystack";
 import { syncWallet } from "@/lib/wallet-sync";
 
 const refresh = () => {
@@ -28,6 +28,7 @@ const MoneyInput = z.object({
 /** The office records money that has reached the school's payment account. */
 export async function addToWallet(input: z.input<typeof MoneyInput>): Promise<ActionResult> {
   const me = await assertRole("admin");
+  if (walletProvider().connected) return { ok: false, error: "The wallet is the school’s Paystack balance now, so it updates by itself. Top up with M-Pesa, or move money in Paystack." };
   const p = MoneyInput.safeParse(input);
   if (!p.success) return { ok: false, error: p.error.issues[0].message };
   const d = p.data;
@@ -42,6 +43,7 @@ export async function addToWallet(input: z.input<typeof MoneyInput>): Promise<Ac
 /** Money moved out of the wallet for something other than teacher pay (for example, back to the bank). */
 export async function takeFromWallet(input: z.input<typeof MoneyInput>): Promise<ActionResult> {
   const me = await assertRole("admin");
+  if (walletProvider().connected) return { ok: false, error: "The wallet is the school’s Paystack balance now, so it updates by itself. Top up with M-Pesa, or move money in Paystack." };
   const p = MoneyInput.safeParse(input);
   if (!p.success) return { ok: false, error: p.error.issues[0].message };
   const d = p.data;
@@ -138,7 +140,12 @@ async function payTeacherThroughPaystack(teacherId: string, name: string, period
     const amount = lessons.reduce((a, l) => a + l.amount, 0);
     if (!lessons.length || amount <= 0) return null;
     if (amount < 1_000) throw new Error("The amount is below the KES 10 minimum for a transfer.");
-    const balance = await walletBalance(tx);
+    // Paystack's own balance, less payments reserved here that Paystack hasn't acknowledged yet.
+    const live = await availableBalance().catch(() => {
+      throw new Error("Couldn’t check the Paystack balance. Nothing was sent; try again.");
+    });
+    const unacknowledged = await tx.walletEntry.aggregate({ _sum: { amount: true }, where: { status: "PENDING", provider: "paystack", kind: "TEACHER_PAYMENT", paystackId: null } });
+    const balance = live + (unacknowledged._sum.amount ?? 0);
     if (amount > balance) throw new Error(`The wallet holds ${formatMoney(balance)}, which isn’t enough to pay ${name} ${formatMoney(amount)}. Add ${formatMoney(amount - balance)} first.`);
     const payout = await tx.teacherPayout.create({
       data: {
@@ -160,11 +167,13 @@ async function payTeacherThroughPaystack(teacherId: string, name: string, period
     const reference = paystackRef("pay", entry.id);
     await tx.walletEntry.update({ where: { id: entry.id }, data: { providerRef: reference } });
     return { amount, payoutId: payout.id, entryId: entry.id, reference };
-  });
+  }, { timeout: 20_000 });
   if (!reserved) return { amount: 0, sending: false };
 
   try {
-    await transfer({ recipient: recipient.code, amountCents: reserved.amount, reference: reserved.reference, reason: `Crest pay ${periodLabel(period)}` });
+    const t = await transfer({ recipient: recipient.code, amountCents: reserved.amount, reference: reserved.reference, reason: `Crest pay ${periodLabel(period)}` });
+    if (t.id) await prisma.walletEntry.update({ where: { id: reserved.entryId }, data: { paystackId: t.id } });
+    dropPaystackSnapshot();
   } catch (err) {
     if (!(err instanceof PaystackError)) {
       // No answer: Paystack may have the transfer. It stays "sending" and the next check settles it by reference.
@@ -211,7 +220,8 @@ export async function payAllFromWallet(periodStart: string): Promise<ActionResul
   const rows = (await periodSummary(period)).filter((r) => r.owed > 0 && r.hourlyRate > 0);
   if (!rows.length) return { ok: false, error: "Nobody is owed anything for this period." };
   const total = rows.reduce((a, r) => a + r.owed, 0);
-  const balance = await walletBalance();
+  const { amount: balance } = walletProvider().connected ? { amount: await availableBalance().catch(() => null) } : await currentBalance();
+  if (balance === null) return { ok: false, error: "Couldn’t check the Paystack balance. Nothing was sent; try again." };
   if (total > balance) return { ok: false, error: `Paying everyone needs ${formatMoney(total)}, but the wallet holds ${formatMoney(balance)}. Add ${formatMoney(total - balance)} first.` };
 
   let paid = 0;
@@ -317,6 +327,7 @@ export async function topUpWithMpesa(input: z.input<typeof TopUpInput>): Promise
 export async function checkWalletStatus(): Promise<ActionResult> {
   await assertRole("admin");
   const r = await syncWallet({ force: true });
+  dropPaystackSnapshot();
   refresh();
   return { ok: true, message: r.settled ? `${r.settled} ${r.settled === 1 ? "payment" : "payments"} updated` : "Nothing new from Paystack yet" };
 }

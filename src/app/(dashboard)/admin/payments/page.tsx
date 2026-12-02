@@ -2,9 +2,9 @@ import Link from "next/link";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Wallet } from "lucide-react";
 import prisma from "@/lib/prisma";
-import { walletBalance, walletProvider } from "@/lib/wallet";
+import { currentBalance, walletProvider, walletStamp } from "@/lib/wallet";
 import { syncWallet } from "@/lib/wallet-sync";
-import { PayAllFromWallet, PayFromWallet } from "@/components/wallet/WalletControls";
+import { PayAllFromWallet, PayFromWallet, WalletLive } from "@/components/wallet/WalletControls";
 import { requireRole } from "@/lib/auth";
 import { formatDate, formatMoney } from "@/lib/format";
 import { formatTime, hoursLabel } from "@/lib/schedule";
@@ -28,7 +28,9 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
   const current = periodContaining();
   await syncWallet();
   const provider = walletProvider();
-  const [rows, balance] = await Promise.all([periodSummary(period), walletBalance()]);
+  const [rows, wallet, live] = await Promise.all([periodSummary(period), currentBalance(), walletStamp()]);
+  // When Paystack can't be reached, don't block paying: Paystack itself refuses a payment the balance can't cover.
+  const balance = wallet.amount ?? Number.POSITIVE_INFINITY;
   const ended = isEnded(period);
   const payTo = new Map(
     (await prisma.teacher.findMany({ where: { id: { in: rows.map((r) => r.teacherId) } }, select: { id: true, payoutMethod: true, payoutPhone: true, payoutBank: true, payoutAccountNumber: true } })).map((t) => [
@@ -88,7 +90,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
           </span>
           <div>
             <p className="text-xs font-semibold text-gold-400">School wallet</p>
-            <p className="font-display text-2xl font-extrabold tabular-nums">{formatMoney(balance)}</p>
+            <p className="font-display text-2xl font-extrabold tabular-nums">{wallet.amount === null ? "—" : formatMoney(wallet.amount)}</p>
+            {wallet.amount === null && <p className="text-xs text-navy-200">Couldn’t reach Paystack just now. Retrying…</p>}
             {ended && payableTotal > balance && <p className="text-xs text-rose-200">Add {formatMoney(payableTotal - balance)} to pay everyone for this period.</p>}
           </div>
         </div>
@@ -96,7 +99,12 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
           <Link href="/admin/wallet" className="text-sm font-semibold text-navy-100 underline decoration-gold-500 underline-offset-4 hover:text-white">
             Add money
           </Link>
-          {provider.connected && <span className="text-xs text-navy-200">via Paystack{provider.test ? " · test mode" : ""}</span>}
+          {provider.connected && (
+            <span className="bg-white px-2.5 py-1">
+              <WalletLive stamp={live.stamp} pending={live.pending} />
+            </span>
+          )}
+          {provider.connected && provider.test && <span className="text-xs text-navy-200">Paystack test mode</span>}
           {ended && payable.length > 0 && <PayAllFromWallet viaProvider={provider.connected} periodStart={period.start} total={formatMoney(payableTotal)} count={payable.length} enough={balance >= payableTotal} />}
         </div>
       </div>

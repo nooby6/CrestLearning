@@ -110,14 +110,14 @@ export async function mpesaCharge(input: { amountCents: number; phone: string; e
   return { status: r.data.status, message: r.data.display_text ?? null };
 }
 
-export type ChargeOutcome = { done: false } | { done: true; ok: true; receipt: string | null } | { done: true; ok: false; reason: string; missing?: boolean };
+export type ChargeOutcome = { done: false } | { done: true; ok: true; receipt: string | null; id: string | null } | { done: true; ok: false; reason: string; missing?: boolean };
 
 /** Where a top-up stands. A reference Paystack has never seen counts as not paid. */
 export async function verifyCharge(reference: string): Promise<ChargeOutcome> {
   try {
-    const r = await call<{ status: string; gateway_response?: string; receipt_number?: string | null }>(`/transaction/verify/${encodeURIComponent(reference)}`, { method: "GET" });
+    const r = await call<{ id?: number; status: string; gateway_response?: string; receipt_number?: string | null }>(`/transaction/verify/${encodeURIComponent(reference)}`, { method: "GET" });
     const s = r.data.status;
-    if (s === "success") return { done: true, ok: true, receipt: r.data.receipt_number ?? null };
+    if (s === "success") return { done: true, ok: true, receipt: r.data.receipt_number ?? null, id: r.data.id != null ? String(r.data.id) : null };
     if (["failed", "abandoned", "reversed"].includes(s)) return { done: true, ok: false, reason: r.data.gateway_response || "Not paid" };
     return { done: false };
   } catch (e) {
@@ -142,28 +142,56 @@ export async function createRecipient(to: Destination): Promise<string> {
 
 /** Sends money from the school's Paystack balance. The reference makes a retry safe: Paystack won't pay it twice. */
 export async function transfer(input: { recipient: string; amountCents: number; reference: string; reason: string }) {
-  const r = await call<{ status: string; transfer_code: string }>("/transfer", {
+  const r = await call<{ id?: number; status: string; transfer_code: string }>("/transfer", {
     body: { source: "balance", amount: input.amountCents, currency: "KES", recipient: input.recipient, reference: input.reference, reason: input.reason.slice(0, 100) },
   });
   if (r.data.status === "otp")
     throw new PaystackError("Paystack is asking for an OTP on transfers. Turn off OTP for transfers in the Paystack dashboard (Settings, Preferences), then try again.", 400);
-  return { status: r.data.status, transferCode: r.data.transfer_code };
+  return { status: r.data.status, transferCode: r.data.transfer_code, id: r.data.id != null ? String(r.data.id) : null };
 }
 
-export type TransferOutcome = { done: false } | { done: true; ok: true; reference: string | null } | { done: true; ok: false; reason: string; missing?: boolean };
+export type TransferOutcome = { done: false; id?: string | null } | { done: true; ok: true; reference: string | null; id: string | null } | { done: true; ok: false; reason: string; missing?: boolean; id?: string | null };
 
 /** Where a payout stands. A reference Paystack has never seen means nothing was sent. */
 export async function verifyTransfer(reference: string): Promise<TransferOutcome> {
   try {
-    const r = await call<{ status: string; transfer_code?: string; reason?: string; failures?: unknown }>(`/transfer/verify/${encodeURIComponent(reference)}`, { method: "GET" });
+    const r = await call<{ id?: number; status: string; transfer_code?: string; reason?: string; failures?: unknown }>(`/transfer/verify/${encodeURIComponent(reference)}`, { method: "GET" });
     const s = r.data.status;
-    if (s === "success") return { done: true, ok: true, reference: r.data.transfer_code ?? reference };
-    if (["failed", "reversed", "abandoned", "rejected", "blocked"].includes(s)) return { done: true, ok: false, reason: `Paystack: transfer ${s}` };
-    return { done: false };
+    const id = r.data.id != null ? String(r.data.id) : null;
+    if (s === "success") return { done: true, ok: true, reference: r.data.transfer_code ?? reference, id };
+    if (["failed", "reversed", "abandoned", "rejected", "blocked"].includes(s)) return { done: true, ok: false, reason: `Paystack: transfer ${s}`, id };
+    return { done: false, id };
   } catch (e) {
     if (e instanceof PaystackError && e.status === 404) return { done: true, ok: false, reason: "Paystack has no record of this transfer, so nothing was sent", missing: true };
     throw e;
   }
+}
+
+/* ------------------------------------------------------------------ balance history */
+
+export type LedgerRow = { id: string; at: string; difference: number; balance: number; reason: string; model: string; modelRow: string | null };
+
+/** Every change to the school's Paystack balance, newest first, exactly as Paystack records it (KES only). */
+export async function balanceLedger(opts: { perPage?: number; page?: number } = {}): Promise<{ rows: LedgerRow[]; pages: number }> {
+  const q = new URLSearchParams({ perPage: String(opts.perPage ?? 50), page: String(opts.page ?? 1) });
+  const r = await call<
+    { id: number; createdAt: string; difference: number; balance: number; reason?: string | null; model_responsible?: string | null; model_row?: number | null; currency?: string; domain?: string }[]
+  >(`/balance/ledger?${q}`, { method: "GET" });
+  const live = !paystackTestMode();
+  const rows = r.data
+    .filter((x) => (!x.currency || x.currency === "KES") && (!x.domain || (x.domain === "live") === live))
+    .map((x) => ({
+      id: String(x.id),
+      at: x.createdAt,
+      difference: Number(x.difference) || 0,
+      balance: Number(x.balance) || 0,
+      reason: (x.reason ?? "").trim(),
+      model: (x.model_responsible ?? "").trim(),
+      modelRow: x.model_row != null ? String(x.model_row) : null,
+    }))
+    .sort((a, b) => +new Date(b.at) - +new Date(a.at) || Number(b.id) - Number(a.id));
+  const meta = (r as unknown as { meta?: { pageCount?: number } }).meta;
+  return { rows, pages: meta?.pageCount ?? 1 };
 }
 
 /** Kenyan banks Paystack can pay into (bank accounts only; M-Pesa is chosen separately). */

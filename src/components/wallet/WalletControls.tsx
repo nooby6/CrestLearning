@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "react-toastify";
 import clsx from "clsx";
-import { ArrowDownToLine, ArrowUpFromLine, Loader2, Pencil, RefreshCw, Send, Smartphone, WalletCards } from "lucide-react";
-import { addToWallet, checkWalletStatus, payAllFromWallet, payFromWallet, saveTeacherPayoutDetails, takeFromWallet, topUpWithMpesa } from "@/lib/actions/wallet";
+import { ArrowDownToLine, ArrowUpFromLine, Loader2, Pencil, Send, Smartphone, WalletCards } from "lucide-react";
+import { addToWallet, payAllFromWallet, payFromWallet, saveTeacherPayoutDetails, takeFromWallet, topUpWithMpesa } from "@/lib/actions/wallet";
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
 const METHODS = [
@@ -54,32 +54,82 @@ function MpesaTopUp() {
   );
 }
 
-/** Settles anything Paystack has finished. */
-export function CheckWalletStatus() {
+/**
+ * Keeps a wallet page live. It asks the portal every few seconds (faster while money is on its way) whether anything
+ * changed at Paystack, and reloads the figures the moment it has. Pauses while the tab is hidden.
+ */
+export function WalletLive({ stamp, pending }: { stamp: string; pending: number }) {
   const router = useRouter();
-  const [pending, start] = useTransition();
-  return (
-    <button
-      type="button"
-      className="btn-ghost px-3 py-1.5 text-xs"
-      disabled={pending}
-      onClick={() =>
-        start(async () => {
-          const r = await checkWalletStatus();
-          toast.info(r.ok ? r.message : r.error);
+  const last = useRef(stamp);
+  const [waiting, setWaiting] = useState(pending);
+  const [state, setState] = useState<"live" | "offline">("live");
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  useEffect(() => {
+    last.current = stamp;
+    setWaiting(pending);
+  }, [stamp, pending]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let busy = false;
+    const tick = async () => {
+      if (stopped || busy) return;
+      if (document.visibilityState !== "visible") return schedule();
+      busy = true;
+      try {
+        const res = await fetch("/api/wallet/live", { cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const s: { stamp: string; pending: number } = await res.json();
+        setState("live");
+        setWaiting(s.pending);
+        if (s.stamp !== last.current) {
+          last.current = s.stamp;
           router.refresh();
-        })
+        }
+      } catch {
+        setState("offline");
+      } finally {
+        busy = false;
+        schedule();
       }
-    >
-      <RefreshCw className={clsx("h-3.5 w-3.5", pending && "animate-spin")} /> Check for updates
-    </button>
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(tick, waitingRef.current > 0 ? 2_500 : 6_000);
+    };
+    const onVisible = () => document.visibilityState === "visible" && tick();
+    document.addEventListener("visibilitychange", onVisible);
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [router]);
+  return (
+    <span className="inline-flex items-center gap-2 text-xs font-semibold" role="status" aria-live="polite">
+      <span className={clsx("relative flex h-2 w-2", state === "offline" && "opacity-60")}>
+        {state === "live" && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:hidden" />}
+        <span className={clsx("relative inline-flex h-2 w-2 rounded-full", state === "live" ? "bg-emerald-500" : "bg-navy-300")} />
+      </span>
+      <span className={state === "live" ? "text-emerald-700" : "text-navy-500"}>
+        {state === "offline" ? "Reconnecting…" : waiting ? `Live · ${waiting} on the way` : "Live"}
+      </span>
+    </span>
   );
 }
 
 /** Add money to the wallet, or take some out. With Paystack connected, M-Pesa top-ups come first. */
 export function WalletMoneyForm({ mpesa = false }: { mpesa?: boolean }) {
+  // With Paystack connected the wallet is the Paystack balance, so money only comes in through Paystack.
+  if (mpesa) return <MpesaTopUp />;
+  return <RecordedMoneyForm />;
+}
+
+function RecordedMoneyForm() {
   const router = useRouter();
-  const [mode, setMode] = useState<"mpesa" | "in" | "out">(mpesa ? "mpesa" : "in");
+  const [mode, setMode] = useState<"in" | "out">("in");
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<Method>("MPESA");
   const [reference, setReference] = useState("");
@@ -90,11 +140,10 @@ export function WalletMoneyForm({ mpesa = false }: { mpesa?: boolean }) {
 
   return (
     <div>
-      <div className={clsx("mb-5 grid gap-px border border-line bg-line", mpesa ? "sm:grid-cols-3" : "grid-cols-2")} role="tablist">
+      <div className="mb-5 grid grid-cols-2 gap-px border border-line bg-line" role="tablist">
         {(
           [
-            ...(mpesa ? ([["mpesa", "Top up with M-Pesa", Smartphone]] as const) : []),
-            ["in", mpesa ? "Record money added" : "Add money", ArrowDownToLine],
+            ["in", "Add money", ArrowDownToLine],
             ["out", "Take money out", ArrowUpFromLine],
           ] as const
         ).map(([m, label, Icon]) => (
@@ -110,9 +159,6 @@ export function WalletMoneyForm({ mpesa = false }: { mpesa?: boolean }) {
           </button>
         ))}
       </div>
-      {mode === "mpesa" ? (
-        <MpesaTopUp />
-      ) : (
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -173,7 +219,6 @@ export function WalletMoneyForm({ mpesa = false }: { mpesa?: boolean }) {
           {out ? "Take money out" : "Add to wallet"}
         </button>
       </form>
-      )}
     </div>
   );
 }

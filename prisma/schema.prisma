@@ -802,6 +802,8 @@ model WalletEntry {
   provider    String?
   /// The Paystack reference the portal generated for this top-up or transfer.
   providerRef String?
+  /// Paystack's own id for the transaction or transfer, used to match it to Paystack's balance history.
+  paystackId  String?
   payoutId    Int?              @unique
   createdById String?
   createdAt   DateTime          @default(now())
@@ -812,6 +814,7 @@ model WalletEntry {
   @@index([occurredAt])
   @@index([status])
   @@index([providerRef])
+  @@index([paystackId])
 }
 
 // ============================================================
