@@ -112,7 +112,7 @@ export async function mpesaCharge(input: { amountCents: number; phone: string; e
 
 export type ChargeOutcome = { done: false } | { done: true; ok: true; receipt: string | null; id: string | null } | { done: true; ok: false; reason: string; missing?: boolean };
 
-/** Where a top-up stands. A reference Paystack has never seen counts as not paid. */
+/** Where a top-up stands. A reference Paystack has never seen counts as not paid (Paystack answers 400 "not found" for these). */
 export async function verifyCharge(reference: string): Promise<ChargeOutcome> {
   try {
     const r = await call<{ id?: number; status: string; gateway_response?: string; receipt_number?: string | null }>(`/transaction/verify/${encodeURIComponent(reference)}`, { method: "GET" });
@@ -121,7 +121,7 @@ export async function verifyCharge(reference: string): Promise<ChargeOutcome> {
     if (["failed", "abandoned", "reversed"].includes(s)) return { done: true, ok: false, reason: r.data.gateway_response || "Not paid" };
     return { done: false };
   } catch (e) {
-    if (e instanceof PaystackError && e.status === 404) return { done: true, ok: false, reason: "Paystack has no record of this payment", missing: true };
+    if (e instanceof PaystackError && (e.status === 404 || /not found/i.test(e.message))) return { done: true, ok: false, reason: "Paystack has no record of this payment", missing: true };
     throw e;
   }
 }
@@ -162,7 +162,7 @@ export async function verifyTransfer(reference: string): Promise<TransferOutcome
     if (["failed", "reversed", "abandoned", "rejected", "blocked"].includes(s)) return { done: true, ok: false, reason: `Paystack: transfer ${s}`, id };
     return { done: false, id };
   } catch (e) {
-    if (e instanceof PaystackError && e.status === 404) return { done: true, ok: false, reason: "Paystack has no record of this transfer, so nothing was sent", missing: true };
+    if (e instanceof PaystackError && (e.status === 404 || /not found/i.test(e.message))) return { done: true, ok: false, reason: "Paystack has no record of this transfer, so nothing was sent", missing: true };
     throw e;
   }
 }
