@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { PaystackError, PaystackNetworkError, availableBalance, paystackConfigured, paystackTestMode } from "@/lib/paystack";
+import { PaystackError, PaystackNetworkError, availableBalance, paystackConfigured, paystackTestMode, paystackWebhookReady } from "@/lib/paystack";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +19,5 @@ export async function GET() {
           ? `Couldn’t reach Paystack (${e.message})`
           : "Couldn’t reach Paystack";
   }
-  return NextResponse.json({ provider: "paystack", configured: true, mode: paystackTestMode() ? "test" : "live", reachable, problem });
+  return NextResponse.json({ provider: "paystack", configured: true, mode: paystackTestMode() ? "test" : "live", reachable, webhook: paystackWebhookReady(), problem });
 }

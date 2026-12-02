@@ -3,7 +3,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * Paystack API client for Kenya (https://paystack.com/docs). Plain fetch, no SDK.
- * Test keys (sk_test_…) move no real money; live keys (sk_live_…) do. The mode follows the key.
+ * Works with a secret key (sk_…) or a restricted key (rk_…) that has the permissions listed in .env.example.
+ * Test keys (…_test_…) move no real money; live keys (…_live_…) do. The mode follows the key.
  * The secret key comes only from the environment and is never sent to the browser.
  * Amounts are in the smallest unit (KES cents), the same unit the portal stores.
  */
@@ -12,8 +13,11 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 export const cleanKey = (v: string | undefined) => (v ?? "").replace(/[\s​-‍⁠﻿]/g, "");
 const secret = () => cleanKey(process.env.PAYSTACK_SECRET_KEY);
 
-export const paystackConfigured = () => /^sk_(test|live)_/.test(secret());
-export const paystackTestMode = () => !secret().startsWith("sk_live_");
+export const paystackConfigured = () => /^(sk|rk)_(test|live)_/.test(secret());
+export const paystackTestMode = () => !/^(sk|rk)_live_/.test(secret());
+/** Webhook signing secret (whsec_…) from Paystack's API configuration page. */
+const webhookSecret = () => cleanKey(process.env.PAYSTACK_WEBHOOK_SECRET);
+export const paystackWebhookReady = () => webhookSecret().startsWith("whsec_") || /^sk_/.test(secret());
 // PAYSTACK_BASE_URL is only for local testing against a stand-in server.
 const base = () => process.env.PAYSTACK_BASE_URL || "https://api.paystack.co";
 
@@ -54,6 +58,10 @@ async function call<T>(path: string, init: { method?: "GET" | "POST"; body?: Rec
     data = text ? JSON.parse(text) : null;
   } catch {
     /* non-JSON error page */
+  }
+  if (res.status === 403) {
+    console.error("[paystack] forbidden", method, path, text.slice(0, 200));
+    throw new PaystackError(`The Paystack key isn’t allowed to do this (${method} ${path.split("?")[0]}). Add the missing permission to the restricted key in Paystack.`, 403);
   }
   if (!res.ok || !data?.status) {
     console.error("[paystack]", method, path, res.status, text.slice(0, 400));
@@ -169,11 +177,39 @@ export async function bankCodes(): Promise<{ name: string; code: string }[]> {
 
 /* ------------------------------------------------------------------ webhooks */
 
-/** Paystack signs each webhook with HMAC-SHA512 of the raw body, keyed with the secret key. */
-export function validSignature(rawBody: string, signature: string | null) {
-  if (!signature || !paystackConfigured()) return false;
-  const expected = createHmac("sha512", secret()).update(rawBody).digest("hex");
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature);
-  return a.length === b.length && timingSafeEqual(a, b);
+/**
+ * Checks that a webhook really came from Paystack.
+ * Current scheme: `Paystack-Signature: t=<unix seconds>,v1=<key id>:<hex>` (one v1 per active signing secret),
+ * an HMAC-SHA512 of "<t>.<raw body>" keyed with the webhook signing secret (whsec_…), within 5 minutes.
+ * Older scheme, only with a full secret key: `X-Paystack-Signature`, an HMAC-SHA512 of the raw body.
+ */
+export function validWebhook(rawBody: string, headers: Headers, now = Date.now()) {
+  const hook = webhookSecret();
+  const header = headers.get("paystack-signature");
+  if (hook.startsWith("whsec_") && header) {
+    let t: string | null = null;
+    const sigs: string[] = [];
+    for (const part of header.split(",")) {
+      const i = part.indexOf("=");
+      if (i < 0) continue;
+      const k = part.slice(0, i).trim();
+      const v = part.slice(i + 1).trim();
+      if (k === "t") {
+        if (t !== null) return false;
+        t = v;
+      } else if (k === "v1") sigs.push(v.includes(":") ? v.slice(v.indexOf(":") + 1) : v);
+    }
+    if (!t || !/^\d+$/.test(t) || Math.abs(now / 1000 - Number(t)) > 300) return false;
+    const expected = createHmac("sha512", hook).update(`${t}.`).update(rawBody).digest("hex");
+    return sigs.some((sig) => same(sig.toLowerCase(), expected));
+  }
+  const legacy = headers.get("x-paystack-signature");
+  if (legacy && /^sk_/.test(secret())) return same(legacy.toLowerCase(), createHmac("sha512", secret()).update(rawBody).digest("hex"));
+  return false;
+}
+
+function same(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
 }

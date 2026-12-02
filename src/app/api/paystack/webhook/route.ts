@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { syncWallet } from "@/lib/wallet-sync";
-import { validSignature } from "@/lib/paystack";
+import { validWebhook } from "@/lib/paystack";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Paystack calls this when a top-up or teacher payment changes state (charge.success, transfer.success,
- * transfer.failed, transfer.reversed). The signature must match the secret key, and even then the body is not
+ * transfer.failed, transfer.reversed). The signature must match the webhook signing secret, and even then the body is not
  * trusted on its own: the matching entry is re-checked with Paystack by its reference before anything changes.
  */
 export async function POST(req: Request) {
   const raw = await req.text();
-  if (!validSignature(raw, req.headers.get("x-paystack-signature"))) return NextResponse.json({ ok: false }, { status: 401 });
+  if (!validWebhook(raw, req.headers)) return NextResponse.json({ ok: false }, { status: 401 });
 
   let ref: string | null = null;
   try {
