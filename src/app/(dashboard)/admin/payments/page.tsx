@@ -56,7 +56,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: { p
       <PageHeader
         eyebrow="Finance"
         title="Teacher payments"
-        description="Teachers are paid every two weeks for the lessons they held, at their hourly rate. Pay from the school wallet, or record a payment made another way. The teacher sees it straight away."
+        description="Teachers are paid every two weeks for the lessons they held, at their hourly rate (or a group class’s fixed rate per lesson). Pay from the school wallet, or record a payment made another way. The teacher sees it straight away."
       />
 
       <div className="mb-6 flex flex-col border border-line bg-white sm:flex-row sm:items-stretch">

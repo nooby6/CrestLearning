@@ -7,23 +7,33 @@ import { formatDate, fullName } from "@/lib/format";
 import { formatTimeRange } from "@/lib/schedule";
 import { Card, EmptyState, PageHeader } from "@/components/ui/primitives";
 import { LessonRecordForm } from "@/components/class/LessonRecordForm";
+import { GroupLessonRecordForm } from "@/components/class/GroupLessonRecordForm";
+import { groupLessonRoster, onePerGroupLesson } from "@/lib/groups";
 import { tintFor } from "@/components/schedule/WeekGrid";
 
 export const metadata = { title: "Lesson records" };
 
 export default async function TeacherRecordsPage() {
   const me = await requireRole("teacher");
-  const include = { enrollment: { include: { subject: true, student: { include: { user: true } } } }, attendances: true } as const;
+  const include = { enrollment: { include: { subject: true, student: { include: { user: true } } } }, attendances: true, group: { select: { name: true } } } as const;
 
-  const [pending, recent] = await Promise.all([
+  const [pendingCopies, recentCopies] = await Promise.all([
     prisma.sessionInstance.findMany({ where: pendingRecordsWhere(me.id), include, orderBy: { startsAt: "asc" } }),
     prisma.sessionInstance.findMany({
       where: { enrollment: { teacherId: me.id }, progressNote: { isNot: null } },
       include: { ...include, progressNote: true },
       orderBy: { startsAt: "desc" },
-      take: 10,
+      take: 30,
     }),
   ]);
+  // A group lesson is one copy per student: list it once.
+  const pending = onePerGroupLesson(pendingCopies);
+  const recent = onePerGroupLesson(recentCopies).slice(0, 10);
+  const rosters = new Map(
+    await Promise.all(
+      pending.filter((s) => s.groupId).map(async (s) => [s.id, await groupLessonRoster({ groupId: s.groupId!, startsAt: s.startsAt })] as const),
+    ),
+  );
 
   return (
     <>
@@ -49,7 +59,7 @@ export default async function TeacherRecordsPage() {
               title={
                 <span className="flex items-center gap-2">
                   <span className={`h-4 w-1 border-l-[3px] ${tintFor(s.enrollment.subject.code)}`} />
-                  {s.enrollment.subject.name} · {fullName(s.enrollment.student.user)}
+                  {s.enrollment.subject.name} · {s.group ? `${s.group.name} (group)` : fullName(s.enrollment.student.user)}
                 </span>
               }
               description={`${formatDate(s.startsAt, { weekday: "long", year: undefined })} · ${formatTimeRange(s.startsAt, s.endsAt)}`}
@@ -59,12 +69,16 @@ export default async function TeacherRecordsPage() {
                 </Link>
               }
             >
-              <LessonRecordForm
-                sessionId={s.id}
-                existing={null}
-                studentName={s.enrollment.student.user.firstName}
-                studentAttendance={s.attendances.find((a) => a.userId === s.enrollment.studentId)?.status ?? null}
-              />
+              {s.groupId ? (
+                <GroupLessonRecordForm sessionId={s.id} students={rosters.get(s.id)?.students ?? []} existing={rosters.get(s.id)?.existing ?? null} />
+              ) : (
+                <LessonRecordForm
+                  sessionId={s.id}
+                  existing={null}
+                  studentName={s.enrollment.student.user.firstName}
+                  studentAttendance={s.attendances.find((a) => a.userId === s.enrollment.studentId)?.status ?? null}
+                />
+              )}
             </Card>
           ))}
         </div>
@@ -88,7 +102,7 @@ export default async function TeacherRecordsPage() {
                 <Link href={`/teacher/sessions/${s.id}?from=records`} className="block py-3 hover:bg-ivory/60">
                   <p className="text-xs text-navy-400">
                     {formatDate(s.startsAt, { weekday: "short", year: undefined })} · {s.enrollment.subject.name} ·{" "}
-                    {fullName(s.enrollment.student.user)}
+                    {s.group ? `${s.group.name} (group)` : fullName(s.enrollment.student.user)}
                   </p>
                   <p className="mt-0.5 line-clamp-2 text-sm text-navy-800">{s.progressNote?.topicsCovered}</p>
                 </Link>

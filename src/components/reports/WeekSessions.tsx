@@ -47,6 +47,11 @@ export function WeekSessions({ sessions }: { sessions: WeekDigest["sessions"] })
                       {s.record.homeworkDue && ` · due ${formatDate(new Date(dbDateKey(s.record.homeworkDue)), { weekday: "short", year: undefined })}`}
                     </p>
                   )}
+                  {s.record.comment && (
+                    <p className="mt-1 text-xs text-navy-500">
+                      <span className="font-semibold text-navy-700">Teacher’s note:</span> {s.record.comment}
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="text-navy-400">

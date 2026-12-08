@@ -7,7 +7,7 @@ import { assertRole } from "@/lib/auth";
 import { formatMoney } from "@/lib/format";
 import type { ActionResult } from "@/lib/validation";
 import { PAYMENT_INSTRUCTIONS_KEY, nextInvoiceNumber, recalcInvoice } from "@/lib/finance";
-import { addDaysKey } from "@/lib/schedule";
+import { addDaysKey, keyToUtcStart } from "@/lib/schedule";
 
 const refresh = () => {
   revalidatePath("/admin", "layout");
@@ -205,7 +205,39 @@ export async function endFeePlan(studentId: string): Promise<ActionResult> {
   return { ok: true, message: "Fee plan ended" };
 }
 
-/** Drafts this month's invoices for every enrolled student on a monthly plan (skips ones already billed). */
+/**
+ * Group lessons a student is charged for in a month: lessons the group held while they were in it,
+ * at the group's student rate. Lessons they were excused from aren't charged.
+ */
+async function groupCharges(start: string, end: string) {
+  const rows = await prisma.sessionInstance.findMany({
+    where: {
+      groupId: { not: null },
+      status: "HELD",
+      startsAt: { gte: keyToUtcStart(start), lt: keyToUtcStart(addDaysKey(end, 1)) },
+    },
+    select: {
+      enrollmentId: true,
+      attendances: { select: { userId: true, status: true } },
+      enrollment: { select: { studentId: true } },
+      group: { select: { id: true, name: true, studentRate: true, subject: { select: { name: true } } } },
+    },
+  });
+  const byStudent = new Map<string, Map<number, { enrollmentId: number; name: string; rate: number; count: number }>>();
+  for (const r of rows) {
+    if (!r.group || r.group.studentRate <= 0) continue;
+    const excused = r.attendances.some((a) => a.userId === r.enrollment.studentId && a.status === "EXCUSED");
+    if (excused) continue;
+    const mine = byStudent.get(r.enrollment.studentId) ?? new Map();
+    const line = mine.get(r.group.id) ?? { enrollmentId: r.enrollmentId, name: `${r.group.subject.name} group lessons (${r.group.name})`, rate: r.group.studentRate, count: 0 };
+    line.count++;
+    mine.set(r.group.id, line);
+    byStudent.set(r.enrollment.studentId, mine);
+  }
+  return byStudent;
+}
+
+/** Drafts this month's invoices for every enrolled student on a monthly plan or in a group class (skips ones already billed). */
 export async function generateMonthlyInvoices(month: string, dueDay: number): Promise<ActionResult> {
   await assertRole("admin");
   if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, error: "Choose a month." };
@@ -219,24 +251,45 @@ export async function generateMonthlyInvoices(month: string, dueDay: number): Pr
     where: { active: true, cycle: "MONTHLY", student: { user: { active: true }, enrollments: { some: { status: "ACTIVE" } } } },
     include: { student: { select: { guardians: { where: { isPrimary: true }, select: { parentId: true } } } } },
   });
+  const groups = await groupCharges(start, end);
+  const groupOnly = Array.from(groups.keys()).filter((id) => !plans.some((p) => p.studentId === id));
+  const guardians = groupOnly.length
+    ? await prisma.parentStudent.findMany({ where: { studentId: { in: groupOnly }, isPrimary: true }, select: { studentId: true, parentId: true } })
+    : [];
+  const billing = [
+    ...plans.map((p) => ({ studentId: p.studentId, parentId: p.student.guardians[0]?.parentId ?? null, plan: p as (typeof plans)[number] | null })),
+    ...groupOnly.map((id) => ({ studentId: id, parentId: guardians.find((g) => g.studentId === id)?.parentId ?? null, plan: null })),
+  ];
   let created = 0;
-  for (const plan of plans) {
-    const exists = await prisma.invoice.count({ where: { studentId: plan.studentId, periodStart: new Date(start), status: { not: "VOID" } } });
+  for (const b of billing) {
+    const exists = await prisma.invoice.count({ where: { studentId: b.studentId, periodStart: new Date(start), status: { not: "VOID" } } });
     if (exists) continue;
+    const lines = [
+      ...(b.plan ? [{ description: `${b.plan.name} — ${label}`, quantity: 1, unitAmount: b.plan.amount, amount: b.plan.amount }] : []),
+      ...Array.from(groups.get(b.studentId)?.values() ?? []).map((g) => ({
+        description: `${g.name} — ${label}`,
+        quantity: g.count,
+        unitAmount: g.rate,
+        amount: g.count * g.rate,
+        enrollmentId: g.enrollmentId,
+      })),
+    ];
+    if (!lines.length) continue;
+    const total = lines.reduce((a, l) => a + l.amount, 0);
     await prisma.$transaction(async (tx) => {
       await tx.invoice.create({
         data: {
           number: await nextInvoiceNumber(tx, y),
-          studentId: plan.studentId,
-          billToId: plan.student.guardians[0]?.parentId ?? null,
-          feePlanId: plan.id,
+          studentId: b.studentId,
+          billToId: b.parentId,
+          feePlanId: b.plan?.id ?? null,
           periodStart: new Date(start),
           periodEnd: new Date(end),
           dueDate: new Date(due),
           status: "DRAFT",
-          subtotal: plan.amount,
-          total: plan.amount,
-          lines: { create: [{ description: `${plan.name} — ${label}`, quantity: 1, unitAmount: plan.amount, amount: plan.amount }] },
+          subtotal: total,
+          total,
+          lines: { create: lines },
         },
       });
     });
@@ -247,9 +300,9 @@ export async function generateMonthlyInvoices(month: string, dueDay: number): Pr
     ok: true,
     message: created
       ? `${created} draft ${created === 1 ? "invoice" : "invoices"} created for ${label}. Review them, then issue.`
-      : plans.length
-        ? `Everyone on a monthly plan already has an invoice for ${label}.`
-        : "No enrolled students have a monthly fee plan yet. Add one on a student’s enrollment page.",
+      : billing.length
+        ? `Everyone on a monthly plan or in a group class already has an invoice for ${label}.`
+        : "No enrolled students have a monthly fee plan or group lessons yet. Add a plan on a student’s enrollment page.",
   };
 }
 

@@ -6,12 +6,15 @@ import { ClipboardEdit, Clock3, ExternalLink, Video } from "lucide-react";
 import { Wordmark } from "@/components/brand/Logo";
 import { joinState, joinWindow, untilLabel, type Participant } from "@/lib/classroom";
 import { LessonRecordForm, type ExistingRecord } from "./LessonRecordForm";
+import { GroupLessonRecordForm, type GroupRecordStudent } from "./GroupLessonRecordForm";
 
 /**
  * Shown in the Crest tab while the lesson runs in Google Meet (opened in a new tab).
  * Teachers keep the lesson record here and complete it when they finish.
  */
 export function MeetCompanion(p: {
+  /** Group lessons: everyone in the lesson, for the group record. */
+  group?: { students: GroupRecordStudent[] } | null;
   sessionId: number;
   who: Participant;
   startsAt: string;
@@ -96,6 +99,9 @@ export function MeetCompanion(p: {
             </p>
             <div className="mt-4">
               {started ? (
+                p.group ? (
+                  <GroupLessonRecordForm sessionId={p.sessionId} students={p.group.students} existing={p.record} onSaved={() => setSaved(true)} />
+                ) : (
                 <LessonRecordForm
                   sessionId={p.sessionId}
                   existing={p.record}
@@ -104,6 +110,7 @@ export function MeetCompanion(p: {
                   compact
                   onSaved={() => setSaved(true)}
                 />
+                )
               ) : (
                 <p className="text-sm text-navy-400">Available once the lesson starts.</p>
               )}

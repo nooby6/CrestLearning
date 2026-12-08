@@ -33,6 +33,7 @@ export const NAV: Record<RoleSlug, NavItem[]> = {
     { label: "Overview", href: "/admin", icon: "home" },
     { label: "People", href: "/admin/people", icon: "users" },
     { label: "Enrollments", href: "/admin/enrollments", icon: "link" },
+    { label: "Group classes", href: "/admin/groups", icon: "users" },
     { label: "Subjects", href: "/admin/subjects", icon: "library" },
     { label: "Schedule", href: "/admin/schedule", icon: "calendar", also: ["/admin/sessions"] },
     { label: "Attendance", href: "/admin/attendance", icon: "check" },

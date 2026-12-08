@@ -10,6 +10,7 @@ import { staffCounts } from "@/lib/work-queries";
 import { SessionRow } from "@/components/schedule/SessionRow";
 import { JoinButton } from "@/components/class/JoinButton";
 import { sessionLink } from "@/lib/meeting";
+import { onePerGroupLesson } from "@/lib/groups";
 import { ModeTag, roomOf } from "@/components/schedule/ModeTag";
 
 export const metadata = { title: "Today" };
@@ -27,10 +28,11 @@ export default async function TeacherHome() {
     enrollment: { include: { subject: true, student: { include: { user: true } }, level: true } },
     progressNote: { select: { id: true } },
     attendances: { where: { userId: me.id }, select: { status: true } },
+    group: { select: { name: true, meetingUrl: true } },
   } as const;
 
   const lastWeek = addDaysKey(weekKey, -7);
-  const [t, today, upcoming, reportsMissing, work, pay] = await Promise.all([
+  const [t, todayCopies, upcomingCopies, reportsMissing, work, pay] = await Promise.all([
     prisma.teacher.findUnique({
       where: { id: me.id },
       include: {
@@ -47,7 +49,7 @@ export default async function TeacherHome() {
       where: { enrollment: { teacherId: me.id }, startsAt: { gte: dayEnd }, status: "SCHEDULED" },
       include: sessionInclude,
       orderBy: { startsAt: "asc" },
-      take: 5,
+      take: 40,
     }),
     // Last week's reports are due by Sunday — flag any still missing.
     prisma.enrollment.count({
@@ -60,6 +62,10 @@ export default async function TeacherHome() {
     staffCounts("teacher", me.id),
     teacherHistory(me.id, 4),
   ]);
+  // A group lesson is one copy per student: show it once.
+  const today = onePerGroupLesson(todayCopies);
+  const upcoming = onePerGroupLesson(upcomingCopies).slice(0, 5);
+
 
   const remaining = today.filter((s) => s.status === "SCHEDULED" && +s.endsAt > Date.now()).length;
 
@@ -138,7 +144,7 @@ export default async function TeacherHome() {
                   startsAt={s.startsAt}
                   endsAt={s.endsAt}
                   href={`/teacher/sessions/${s.id}`}
-                  title={`${s.enrollment.subject.name} · ${fullName(s.enrollment.student.user)}`}
+                  title={`${s.enrollment.subject.name} · ${s.group ? `${s.group.name} (group)` : fullName(s.enrollment.student.user)}`}
                   subtitle={
                     s.status === "CANCELLED"
                       ? s.cancelReason ?? "Cancelled"
@@ -192,7 +198,7 @@ export default async function TeacherHome() {
                     {formatDate(s.startsAt, { weekday: "short", year: undefined })} · {formatTime(s.startsAt)}
                   </p>
                   <p className="text-sm font-medium text-navy-900">
-                    {s.enrollment.subject.name} <span className="font-normal text-navy-500">· {s.enrollment.student.user.firstName}</span>
+                    {s.enrollment.subject.name} <span className="font-normal text-navy-500">· {s.group ? s.group.name : s.enrollment.student.user.firstName}</span>
                   </p>
                   <ModeTag mode={s.mode} room={roomOf(s)} className="mt-1" />
                 </li>

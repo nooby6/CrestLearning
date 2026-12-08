@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateAll } from "@/lib/sessions";
+import { generateAllGroups } from "@/lib/groups";
 import { finaliseEndedSessions } from "@/lib/attendance";
 import { removeOrphanFiles } from "@/lib/file-cleanup";
 import { purgeEndedSessions } from "@/lib/session";
@@ -18,7 +19,8 @@ export async function GET(req: Request) {
   }
   const finalised = await finaliseEndedSessions();
   const result = await generateAll();
+  const groups = await generateAllGroups();
   const filesRemoved = await removeOrphanFiles();
   const signInsEnded = await purgeEndedSessions();
-  return NextResponse.json({ ok: true, finalised, ...result, filesRemoved, signInsEnded, at: new Date().toISOString() });
+  return NextResponse.json({ ok: true, finalised, ...result, groupLessons: groups.created, filesRemoved, signInsEnded, at: new Date().toISOString() });
 }

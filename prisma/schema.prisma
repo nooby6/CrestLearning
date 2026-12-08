@@ -138,6 +138,7 @@ model Teacher {
   enrollments Enrollment[]
   payouts     TeacherPayout[]
   resources   Resource[]
+  groups      TeachingGroup[]
 }
 
 model Parent {
@@ -203,6 +204,7 @@ model Subject {
   teachers    TeacherSubject[]
   enrollments Enrollment[]
   resources   Resource[]
+  groups      TeachingGroup[]
 }
 
 /// Curriculum-specific level, e.g. Cambridge "IGCSE Year 10", CBE "Grade 7", IB "DP1".
@@ -215,6 +217,7 @@ model Level {
   students    Student[]
   enrollments Enrollment[]
   resources   Resource[]
+  groups      TeachingGroup[]
 
   @@unique([curriculum, name])
 }
@@ -247,6 +250,8 @@ model Enrollment {
   endDate           DateTime?        @db.Date
   /// Optional per-enrollment overrides (KES cents).
   teacherHourlyRate Int?
+  /// Set when the student takes this subject in a group class. The group's timetable then drives the lessons.
+  groupId           Int?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -254,6 +259,7 @@ model Enrollment {
   student Student @relation(fields: [studentId], references: [id])
   subject Subject @relation(fields: [subjectId], references: [id])
   level   Level?  @relation(fields: [levelId], references: [id])
+  group   TeachingGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   slots         SessionSlot[]
   sessions      SessionInstance[]
@@ -266,6 +272,58 @@ model Enrollment {
   @@unique([teacherId, studentId, subjectId])
   @@index([studentId, status])
   @@index([teacherId, status])
+  @@index([groupId])
+}
+
+/// A group class: one teacher teaching the same subject to several students at once.
+/// Each student is still an Enrollment (with groupId set), so their own timetable, attendance and reports
+/// work as usual; every group lesson is one SessionInstance per student, linked by groupId and start time.
+model TeachingGroup {
+  id          Int              @id @default(autoincrement())
+  name        String
+  teacherId   String
+  subjectId   Int
+  curriculum  Curriculum?
+  levelId     Int?
+  /// What each student pays per group lesson, KES cents.
+  studentRate Int              @default(0)
+  /// What the teacher is paid per group lesson held, KES cents, however many students attend.
+  teacherRate Int              @default(0)
+  /// The group's own online-class link (used instead of each student's link).
+  meetingUrl  String?
+  status      EnrollmentStatus @default(ACTIVE)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  teacher  Teacher           @relation(fields: [teacherId], references: [id])
+  subject  Subject           @relation(fields: [subjectId], references: [id])
+  level    Level?            @relation(fields: [levelId], references: [id])
+  members  Enrollment[]
+  slots    GroupSlot[]
+  sessions SessionInstance[]
+
+  @@index([teacherId, status])
+}
+
+/// A weekly time for a group class. Generates one lesson for every active member.
+model GroupSlot {
+  id              Int         @id @default(autoincrement())
+  groupId         Int
+  weekday         Weekday
+  startTime       String
+  durationMinutes Int         @default(60)
+  mode            SessionMode @default(ONLINE)
+  room            String?
+  timezone        String      @default("Africa/Nairobi")
+  validFrom       DateTime    @default(now()) @db.Date
+  validUntil      DateTime?   @db.Date
+  active          Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+
+  group    TeachingGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sessions SessionInstance[]
+
+  @@index([groupId, active])
 }
 
 enum Weekday {
@@ -328,12 +386,17 @@ model SessionInstance {
   location          String?
   /// When this session replaces a rescheduled one.
   rescheduledFromId Int?          @unique
+  /// Group lessons: the group, and the weekly group time that made it. All members' lessons share groupId + startsAt.
+  groupId           Int?
+  groupSlotId       Int?
   cancelReason      String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
   enrollment      Enrollment         @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   slot            SessionSlot?       @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  group           TeachingGroup?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupSlot       GroupSlot?         @relation(fields: [groupSlotId], references: [id], onDelete: SetNull)
   rescheduledFrom SessionInstance?   @relation("Reschedule", fields: [rescheduledFromId], references: [id])
   rescheduledTo   SessionInstance?   @relation("Reschedule")
   attendances     Attendance[]
@@ -343,6 +406,8 @@ model SessionInstance {
 
   /// Idempotent generation: a slot produces at most one instance per start time.
   @@unique([slotId, startsAt])
+  @@unique([groupSlotId, enrollmentId, startsAt])
+  @@index([groupId, startsAt])
   @@index([startsAt])
   @@index([enrollmentId, startsAt])
   @@index([status, startsAt])

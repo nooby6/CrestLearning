@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import prisma from "./prisma";
+import { onePerGroupLesson } from "./groups";
 import { FINALISE_AFTER_MIN, MAX_HEARTBEAT_GAP_SEC, isLate, joinState, type Participant } from "./classroom";
 
 export type PresenceEvent = "join" | "heartbeat" | "leave";
@@ -9,11 +10,22 @@ export type PresenceEvent = "join" | "heartbeat" | "leave";
  * Records a join / heartbeat / leave from the class page and keeps the
  * participant's AUTO attendance up to date. Manual overrides are never touched.
  */
-export async function recordPresence(sessionId: number, userId: string, who: Participant, event: PresenceEvent) {
+export async function recordPresence(sessionId: number, userId: string, who: Participant, event: PresenceEvent, alsoSiblings = true): Promise<Awaited<ReturnType<typeof recordOne>>> {
   const now = new Date();
   const session = await prisma.sessionInstance.findUnique({ where: { id: sessionId } });
   if (!session) throw new Error("Session not found");
   if (joinState(session, who, +now) !== "open" && event === "join") throw new Error("This class isn't open right now.");
+  const result = await recordOne(session, userId, who, event, now);
+  // A group lesson is one copy per student: the teacher teaching it counts for every copy.
+  if (who === "teacher" && session.groupId && alsoSiblings) {
+    const others = await prisma.sessionInstance.findMany({ where: { groupId: session.groupId, startsAt: session.startsAt, id: { not: session.id } } });
+    for (const o of others) await recordOne(o, userId, who, event, now).catch(() => undefined);
+  }
+  return result;
+}
+
+async function recordOne(session: { id: number; startsAt: Date }, userId: string, who: Participant, event: PresenceEvent, now: Date) {
+  const sessionId = session.id;
 
   if (event !== "heartbeat") {
     await prisma.sessionJoinEvent.create({
@@ -125,5 +137,7 @@ export function pendingRecordsWhere(teacherId: string): Prisma.SessionInstanceWh
 
 export async function pendingRecordCount(teacherId: string) {
   await finaliseEndedSessions({ enrollment: { teacherId } });
-  return prisma.sessionInstance.count({ where: pendingRecordsWhere(teacherId) });
+  // A group lesson is one copy per student but one record for the teacher.
+  const rows = await prisma.sessionInstance.findMany({ where: pendingRecordsWhere(teacherId), select: { groupId: true, startsAt: true } });
+  return onePerGroupLesson(rows).length;
 }

@@ -7,6 +7,7 @@ import { fullName } from "@/lib/format";
 import { dbDateKey, formatTimeRange } from "@/lib/schedule";
 import { providerOf, sessionLink } from "@/lib/meeting";
 import { roomConfig } from "@/lib/video";
+import { groupLessonRoster } from "@/lib/groups";
 import { Wordmark } from "@/components/brand/Logo";
 import { ClassRoom } from "@/components/class/ClassRoom";
 import { MeetCompanion } from "@/components/class/MeetCompanion";
@@ -26,6 +27,7 @@ export default async function ClassPage({ params }: { params: { id: string } }) 
       attendances: true,
       rescheduledTo: true,
       enrollment: { include: { subject: true, teacher: { include: { user: true } }, student: { include: { user: true } } } },
+      group: { select: { name: true, meetingUrl: true } },
     },
   });
   if (!s) notFound();
@@ -37,8 +39,11 @@ export default async function ClassPage({ params }: { params: { id: string } }) 
 
   const e = s.enrollment;
   const other = who === "teacher" ? e.student.user : e.teacher.user;
+  const roster = s.groupId && who === "teacher" ? await groupLessonRoster({ groupId: s.groupId, startsAt: s.startsAt }) : null;
   const portalHref = who === "teacher" ? "/teacher" : "/student";
-  const record = s.progressNote
+  const record = roster
+    ? roster.existing
+    : s.progressNote
     ? {
         topicsCovered: s.progressNote.topicsCovered,
         homework: s.progressNote.homework,
@@ -51,7 +56,7 @@ export default async function ClassPage({ params }: { params: { id: string } }) 
     startsAt: s.startsAt.toISOString(),
     endsAt: s.endsAt.toISOString(),
     status: s.status,
-    title: `${e.subject.name} with ${fullName(other)}`,
+    title: s.group ? `${e.subject.name} · ${s.group.name}` : `${e.subject.name} with ${fullName(other)}`,
     timeLabel: formatTimeRange(s.startsAt, s.endsAt),
     portalHref,
     record,
@@ -66,6 +71,7 @@ export default async function ClassPage({ params }: { params: { id: string } }) 
         provider={providerOf(link)!}
         studentName={e.student.user.firstName}
         studentAttendance={s.attendances.find((a) => a.userId === e.studentId)?.status ?? null}
+        group={roster ? { students: roster.students } : null}
       />
     );
   }

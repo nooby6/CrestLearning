@@ -12,6 +12,9 @@ import { SessionActions } from "@/components/schedule/SessionActions";
 import { AttendanceEditor, type AttendanceRow } from "./AttendanceEditor";
 import { JoinButton } from "./JoinButton";
 import { LessonRecordForm } from "./LessonRecordForm";
+import { GroupLessonRecordForm } from "./GroupLessonRecordForm";
+import { groupLessonRoster } from "@/lib/groups";
+import { ATTENDANCE_LABEL } from "@/lib/classroom";
 import { sessionLink } from "@/lib/meeting";
 import { ModeTag, roomOf } from "@/components/schedule/ModeTag";
 
@@ -40,9 +43,11 @@ export async function SessionDetail({
       rescheduledFrom: true,
       rescheduledTo: true,
       enrollment: { include: { subject: true, level: true, teacher: { include: { user: true } }, student: { include: { user: true } } } },
+      group: { select: { name: true, meetingUrl: true } },
     },
   });
   if (!s) notFound();
+  const roster = s.groupId ? await groupLessonRoster({ groupId: s.groupId, startsAt: s.startsAt }) : null;
   const office = portal === "admin"; // admin pages are guarded by requireRole("admin")
   const isTeacher = !office;
   if (isTeacher && s.enrollment.teacherId !== me.id) notFound();
@@ -93,7 +98,9 @@ export async function SessionDetail({
             {e.subject.name} · {formatTimeRange(s.startsAt, s.endsAt)}
           </h1>
           <p className="mt-1 text-sm text-navy-500">
-            {fullName(e.student.user)} with {fullName(e.teacher.user)}
+            {roster && s.group
+              ? `${s.group.name} · group of ${roster.students.length} with ${fullName(e.teacher.user)}`
+              : `${fullName(e.student.user)} with ${fullName(e.teacher.user)}`}
             {e.level ? ` · ${e.level.name}` : ""}
           </p>
           <ModeTag mode={s.mode} room={room} className="mt-2" />
@@ -114,7 +121,7 @@ export async function SessionDetail({
               defaultDate={dateKey(s.startsAt)}
               defaultTime={formatTime(s.startsAt)}
               durationMinutes={(+s.endsAt - +s.startsAt) / 60000}
-              canSwap={office}
+              canSwap={office && !s.groupId}
               mode={s.mode}
               room={room}
             />
@@ -136,6 +143,8 @@ export async function SessionDetail({
             >
               {!started ? (
                 <p className="text-sm text-navy-400">You can complete the record once the lesson has started.</p>
+              ) : roster ? (
+                <GroupLessonRecordForm sessionId={s.id} students={roster.students} existing={roster.existing} />
               ) : (
                 <>
                   <LessonRecordForm
@@ -162,7 +171,31 @@ export async function SessionDetail({
             </Card>
           )}
 
-          {takesPlace && (
+          {takesPlace && roster && (
+            <Card title="Attendance" description="Students who join online are marked automatically. Confirm or correct each one in the group record." bodyClassName="px-5 py-1">
+              <ul className="divide-y divide-line">
+                {roster.students.map((st) => (
+                  <li key={st.sessionId} className="flex items-center justify-between py-2.5 text-sm">
+                    <span className="text-navy-800">{st.name}</span>
+                    <span className={st.attendance === "ABSENT" ? "text-rose-700" : st.attendance ? "text-emerald-700" : "text-navy-400"}>
+                      {st.attendance ? ATTENDANCE_LABEL[st.attendance] : started ? "Not recorded yet" : "—"}
+                    </span>
+                  </li>
+                ))}
+                <li className="flex items-center justify-between py-2.5 text-sm">
+                  <span className="text-navy-800">{fullName(e.teacher.user)} (teacher)</span>
+                  <span className="text-navy-500">
+                    {(() => {
+                      const a = s.attendances.find((x) => x.userId === e.teacherId);
+                      return a ? ATTENDANCE_LABEL[a.status] : started ? "Not joined" : "—";
+                    })()}
+                  </span>
+                </li>
+              </ul>
+            </Card>
+          )}
+
+          {takesPlace && !roster && (
             <Card title="Attendance" description={
                 inPerson
                   ? "In person: the teacher is marked present on pressing Start lesson, and marks the student in the lesson record."
@@ -192,7 +225,9 @@ export async function SessionDetail({
         <Card title="Details">
           <DefinitionList
             items={[
-              { label: "Student", value: fullName(e.student.user) },
+              ...(roster && s.group
+                ? [{ label: "Group", value: `${s.group.name} (${roster.students.length})` }]
+                : [{ label: "Student", value: fullName(e.student.user) }]),
               { label: "Teacher", value: fullName(e.teacher.user) },
               { label: "Subject", value: e.subject.name },
               { label: "Level", value: e.level?.name ?? "—" },

@@ -66,6 +66,8 @@ async function heldLessons(p: PayPeriod, teacherId?: string): Promise<PaidLesson
       startsAt: true,
       endsAt: true,
       payoutItem: { select: { id: true } },
+      groupId: true,
+      group: { select: { name: true, teacherRate: true } },
       enrollment: {
         select: {
           teacherId: true,
@@ -78,8 +80,36 @@ async function heldLessons(p: PayPeriod, teacherId?: string): Promise<PaidLesson
     },
     orderBy: { startsAt: "asc" },
   });
-  return rows.map((s) => {
+  // A group lesson is one SessionInstance per student; the teacher is paid for it once, at the group's fixed rate.
+  // It is paid through its first copy, and counts as paid if any copy is.
+  const groupPaid = new Set(rows.filter((s) => s.groupId && s.payoutItem).map((s) => `${s.groupId}@${+s.startsAt}`));
+  const groupSize = new Map<string, number>();
+  for (const s of rows) if (s.groupId) groupSize.set(`${s.groupId}@${+s.startsAt}`, (groupSize.get(`${s.groupId}@${+s.startsAt}`) ?? 0) + 1);
+  const seen = new Set<string>();
+  const lessons = rows.filter((s) => {
+    if (!s.groupId) return true;
+    const k = `${s.groupId}@${+s.startsAt}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return lessons.map((s) => {
     const minutes = Math.max(0, Math.round((+s.endsAt - +s.startsAt) / 60_000));
+    if (s.groupId && s.group) {
+      const k = `${s.groupId}@${+s.startsAt}`;
+      const n = groupSize.get(k) ?? 1;
+      return {
+        id: s.id,
+        startsAt: s.startsAt,
+        minutes,
+        rate: minutes ? Math.round((s.group.teacherRate * 60) / minutes) : 0,
+        amount: s.group.teacherRate,
+        subject: s.enrollment.subject.name,
+        student: `${s.group.name} (group of ${n})`,
+        teacherId: s.enrollment.teacherId,
+        paid: groupPaid.has(k),
+      };
+    }
     const rate = s.enrollment.teacherHourlyRate ?? s.enrollment.teacher.hourlyRate;
     return {
       id: s.id,

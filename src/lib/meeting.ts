@@ -35,11 +35,23 @@ export function parseMeetingLink(raw: string): MeetingLink | null {
   return null;
 }
 
-/** The link a session should open: a per-session override (location) or the student's standing link. In-person lessons have none. */
-export function sessionLink(s: { mode?: string; location: string | null; enrollment: { student: { meetingUrl: string | null } } }) {
+/**
+ * The link a session should open: a per-session override (location), the group's link for a group lesson,
+ * or the student's standing link. In-person lessons have none.
+ */
+export function sessionLink(s: {
+  mode?: string;
+  location: string | null;
+  enrollment: { student: { meetingUrl: string | null } };
+  group?: { meetingUrl: string | null } | null;
+  groupId?: number | null;
+}) {
   if (s.mode === "IN_PERSON") return null;
   const override = s.location && /^https:\/\//.test(s.location) ? s.location : null;
-  return override ?? s.enrollment.student.meetingUrl ?? null;
+  if (override) return override;
+  // A group lesson never falls back to one student's private link.
+  if (s.groupId) return s.group?.meetingUrl ?? null;
+  return s.enrollment.student.meetingUrl ?? null;
 }
 
 export const providerOf = (url: string | null) => (url ? parseMeetingLink(url)?.provider ?? "Online class" : null);

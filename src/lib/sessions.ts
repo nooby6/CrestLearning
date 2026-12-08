@@ -99,18 +99,42 @@ export async function findSlotConflicts(opts: {
     },
   });
 
-  return slots
-    .filter((s) => slotsOverlap(s, opts))
-    .map((s) => {
-      const end = fromMinutes(toMinutes(s.startTime) + s.durationMinutes);
-      const e = s.enrollment;
-      const isTeacher = e.teacherId === opts.teacherId;
-      return {
-        who: isTeacher ? ("teacher" as const) : ("student" as const),
-        name: isTeacher ? e.teacher.user.firstName : e.student.user.firstName,
-        label: `${e.subject.name} with ${isTeacher ? e.student.user.firstName : e.teacher.user.firstName}, ${s.startTime}–${end}`,
-      };
-    });
+  // Group classes the teacher teaches or the student belongs to.
+  const groupSlots = await prisma.groupSlot.findMany({
+    where: {
+      active: true,
+      weekday: opts.weekday,
+      OR: [{ validUntil: null }, { validUntil: { gte: new Date(dateKey(new Date(), TZ)) } }],
+      group: { status: "ACTIVE", OR: [{ teacherId: opts.teacherId }, { members: { some: { status: "ACTIVE", studentId: opts.studentId } } }] },
+    },
+    include: { group: { include: { teacher: { include: { user: true } } } } },
+  });
+  const student = groupSlots.length ? await prisma.user.findUnique({ where: { id: opts.studentId }, select: { firstName: true } }) : null;
+
+  return [
+    ...slots
+      .filter((s) => slotsOverlap(s, opts))
+      .map((s) => {
+        const end = fromMinutes(toMinutes(s.startTime) + s.durationMinutes);
+        const e = s.enrollment;
+        const isTeacher = e.teacherId === opts.teacherId;
+        return {
+          who: isTeacher ? ("teacher" as const) : ("student" as const),
+          name: isTeacher ? e.teacher.user.firstName : e.student.user.firstName,
+          label: `${e.subject.name} with ${isTeacher ? e.student.user.firstName : e.teacher.user.firstName}, ${s.startTime}–${end}`,
+        };
+      }),
+    ...groupSlots
+      .filter((s) => slotsOverlap(s, opts))
+      .map((s) => {
+        const isTeacher = s.group.teacherId === opts.teacherId;
+        return {
+          who: isTeacher ? ("teacher" as const) : ("student" as const),
+          name: isTeacher ? s.group.teacher.user.firstName : student?.firstName ?? "Student",
+          label: `${s.group.name} (group class), ${s.startTime}–${fromMinutes(toMinutes(s.startTime) + s.durationMinutes)}`,
+        };
+      }),
+  ];
 }
 
 /** Minutes per week booked for each teacher from active slots. */
@@ -123,7 +147,12 @@ export async function weeklyLoadByTeacher() {
     },
     select: { durationMinutes: true, enrollment: { select: { teacherId: true } } },
   });
+  const groupSlots = await prisma.groupSlot.findMany({
+    where: { active: true, group: { status: "ACTIVE" }, OR: [{ validUntil: null }, { validUntil: { gte: new Date(dateKey(new Date(), TZ)) } }] },
+    select: { durationMinutes: true, group: { select: { teacherId: true } } },
+  });
   const load = new Map<string, number>();
   for (const s of slots) load.set(s.enrollment.teacherId, (load.get(s.enrollment.teacherId) ?? 0) + s.durationMinutes);
+  for (const s of groupSlots) load.set(s.group.teacherId, (load.get(s.group.teacherId) ?? 0) + s.durationMinutes);
   return load;
 }

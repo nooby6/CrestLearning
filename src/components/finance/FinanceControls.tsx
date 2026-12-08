@@ -170,7 +170,7 @@ export function GenerateInvoices({ drafts }: { drafts: number }) {
         </label>
       </div>
       <button type="button" className="btn-ghost w-full" disabled={pending} onClick={() => run(() => generateMonthlyInvoices(month, Number(dueDay || 5)))}>
-        {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus2 className="h-4 w-4" />} Draft invoices from fee plans
+        {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus2 className="h-4 w-4" />} Draft invoices from fee plans and group lessons and group lessons
       </button>
       {drafts > 0 && (
         <button type="button" className="btn-primary w-full" disabled={pending} onClick={() => confirm(`Issue all ${drafts} drafts to parents?`) && run(() => issueAllDrafts())}>

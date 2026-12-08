@@ -6,6 +6,7 @@ import prisma from "@/lib/prisma";
 import { hasAdminAccess } from "@/lib/roles";
 import { assertRole } from "@/lib/auth";
 import { clearFutureSessions, findSlotConflicts, generateForSlot, type Conflict } from "@/lib/sessions";
+import { generateForGroup, siblingsWhere } from "@/lib/groups";
 import { TZ, dateKey, isHHMM, meetingRoomName, zonedToUtc } from "@/lib/schedule";
 import { parseMeetingLink } from "@/lib/meeting";
 import { recordPresence } from "@/lib/attendance";
@@ -248,11 +249,13 @@ export async function setSessionMode(sessionId: number, input: z.input<typeof Mo
   const s = await prisma.sessionInstance.findUnique({ where: { id: sessionId }, include: { enrollment: true, attendances: true } });
   if (!s || (!hasAdminAccess(me) && s.enrollment.teacherId !== me.id)) return { ok: false, error: "Lesson not found." };
   if (s.status !== "SCHEDULED" || +s.endsAt < Date.now()) return { ok: false, error: "Only upcoming lessons can be changed." };
-  if (s.attendances.length && p.data.mode !== s.mode) return { ok: false, error: "Someone has already joined this lesson, so it can’t be switched now." };
+  if (p.data.mode !== s.mode && (await prisma.attendance.count({ where: { session: siblingsWhere(s) } })))
+    return { ok: false, error: "Someone has already joined this lesson, so it can’t be switched now." };
   const room = roomFor(p.data.mode, p.data.room);
   // An online lesson may carry its own link in `location`; keep it unless switching to in person.
   const location = p.data.mode === "IN_PERSON" ? room : s.mode === "ONLINE" ? s.location : null;
-  await prisma.sessionInstance.update({ where: { id: sessionId }, data: { mode: p.data.mode, location } });
+  // A group lesson changes for every student in it.
+  await prisma.sessionInstance.updateMany({ where: siblingsWhere(s), data: { mode: p.data.mode, location } });
   refresh(s.enrollmentId);
   revalidatePath(`/teacher/sessions/${sessionId}`);
   revalidatePath(`/admin/sessions/${sessionId}`);
@@ -303,6 +306,7 @@ export async function setEnrollmentStatus(id: number, status: "ACTIVE" | "PAUSED
     await prisma.enrollment.update({ where: { id }, data: { status, endDate: null, ...(e.status === "ENDED" && { startDate: new Date(dateKey(new Date())) }) } });
     let n = 0;
     for (const s of e.slots) n += await generateForSlot(s.id);
+    if (e.groupId) n += await generateForGroup(e.groupId, prisma, [id]);
     refresh(id);
     if (e.status === "ENDED") return { ok: true, message: "Re-enrolled · add a weekly time to schedule lessons" };
     return { ok: true, message: n ? `Resumed · ${n} sessions scheduled` : "Resumed" };
@@ -343,18 +347,46 @@ export async function rescheduleSession(sessionId: number, input: z.infer<typeof
   if (startsAt.getTime() < Date.now()) return { ok: false, error: "Pick a time in the future." };
   const endsAt = new Date(startsAt.getTime() + p.data.durationMinutes * 60_000);
 
-  // Hard clash check against real sessions for both people.
+  // A group lesson moves for every student in it.
+  const copies = s.groupId
+    ? await prisma.sessionInstance.findMany({ where: { ...siblingsWhere(s), status: "SCHEDULED" }, include: { enrollment: true } })
+    : [{ ...s }];
+  const studentIds = copies.map((c) => c.enrollment.studentId);
+
+  // Hard clash check against real sessions for everyone involved.
   const clash = await prisma.sessionInstance.findFirst({
     where: {
-      id: { not: s.id },
+      id: { notIn: copies.map((c) => c.id) },
       status: "SCHEDULED",
       startsAt: { lt: endsAt },
       endsAt: { gt: startsAt },
-      enrollment: { OR: [{ teacherId: s.enrollment.teacherId }, { studentId: s.enrollment.studentId }] },
+      enrollment: { OR: [{ teacherId: s.enrollment.teacherId }, { studentId: { in: studentIds } }] },
     },
     include: { enrollment: { include: { subject: true } } },
   });
   if (clash) return { ok: false, error: `That clashes with ${clash.enrollment.subject.name} at the same time.` };
+
+  if (s.groupId) {
+    await prisma.$transaction(
+      copies.flatMap((c) => [
+        prisma.sessionInstance.update({ where: { id: c.id }, data: { status: "RESCHEDULED" } }),
+        prisma.sessionInstance.create({
+          data: {
+            enrollmentId: c.enrollmentId,
+            groupId: s.groupId,
+            startsAt,
+            endsAt,
+            rescheduledFromId: c.id,
+            meetingRoom: meetingRoomName(s.enrollment.subject.code),
+            mode: s.mode,
+            location: s.location,
+          },
+        }),
+      ]),
+    );
+    refresh(s.enrollmentId);
+    return { ok: true, message: `Group lesson moved for ${copies.length} ${copies.length === 1 ? "student" : "students"}` };
+  }
 
   await prisma.$transaction([
     prisma.sessionInstance.update({ where: { id: s.id }, data: { status: "RESCHEDULED" } }),
@@ -379,12 +411,12 @@ export async function cancelSession(sessionId: number, reason: string): Promise<
   const s = await prisma.sessionInstance.findUnique({ where: { id: sessionId }, include: { enrollment: true } });
   if (!s || (!hasAdminAccess(me) && s.enrollment.teacherId !== me.id)) return { ok: false, error: "Session not found." };
   if (s.status !== "SCHEDULED") return { ok: false, error: "Only scheduled sessions can be cancelled." };
-  await prisma.sessionInstance.update({
-    where: { id: sessionId },
+  const r = await prisma.sessionInstance.updateMany({
+    where: { ...siblingsWhere(s), status: "SCHEDULED" },
     data: { status: "CANCELLED", cancelReason: reason.trim() || null },
   });
   refresh(s.enrollmentId);
-  return { ok: true, message: "Session cancelled" };
+  return { ok: true, message: s.groupId ? `Group lesson cancelled for ${r.count} ${r.count === 1 ? "student" : "students"}` : "Session cancelled" };
 }
 
 /** Set or clear a student's one online-class link (e.g. Google Meet), used for all their subjects and teachers. */
@@ -415,6 +447,7 @@ export async function swapOptions(sessionId: number): Promise<{ ok: true; option
     include: { enrollment: { include: { subject: true, teacher: { include: { user: true } } } } },
   });
   if (!s || s.status !== "SCHEDULED") return { ok: false, error: "Only upcoming scheduled lessons can be swapped." };
+  if (s.groupId) return { ok: false, error: "Group lessons can’t be swapped. Cancel it or move it instead." };
 
   const [subjects, teachers, busy] = await Promise.all([
     prisma.subject.findMany({ orderBy: { name: "asc" } }),
@@ -463,6 +496,7 @@ export async function swapSession(sessionId: number, input: { subjectId: number;
     include: { enrollment: { include: { subject: true } } },
   });
   if (!s || s.status !== "SCHEDULED") return { ok: false, error: "Only upcoming scheduled lessons can be swapped." };
+  if (s.groupId) return { ok: false, error: "Group lessons can’t be swapped. Cancel it or move it instead." };
   if (+s.endsAt < Date.now()) return { ok: false, error: "This lesson has already finished." };
   if (input.subjectId === s.enrollment.subjectId && input.teacherId === s.enrollment.teacherId) return { ok: false, error: "Choose a different subject or teacher." };
 

@@ -18,12 +18,15 @@ export async function lessonSummary(studentIds: string[]) {
         startsAt: { gte: keyToUtcStart(weekKey), lt: keyToUtcStart(addDaysKey(weekKey, 7)) },
         status: { notIn: ["RESCHEDULED"] },
       },
-      include: { enrollment: { include: { subject: true, teacher: { include: { user: true } }, student: { select: { meetingUrl: true } } } } },
+      include: {
+        enrollment: { include: { subject: true, teacher: { include: { user: true } }, student: { select: { meetingUrl: true } } } },
+        group: { select: { name: true, meetingUrl: true } },
+      },
       orderBy: { startsAt: "asc" },
     }),
     prisma.enrollment.findMany({
       where: { studentId: { in: studentIds }, status: "ACTIVE" },
-      include: { subject: true, teacher: { include: { user: true } }, slots: { where: { active: true } } },
+      include: { subject: true, teacher: { include: { user: true } }, slots: { where: { active: true } }, group: { select: { slots: { where: { active: true } } } } },
       orderBy: { subject: { name: "asc" } },
     }),
   ]);
@@ -38,7 +41,8 @@ export async function lessonSummary(studentIds: string[]) {
       const weekly = enrollments
         .filter((e) => e.studentId === id)
         .flatMap((e) =>
-          e.slots.map((sl) => ({
+          // A group student's weekly times are the group's.
+          (e.group ? e.group.slots : e.slots).map((sl) => ({
             key: `${e.id}-${sl.id}`,
             subject: e.subject.name,
             code: e.subject.code,

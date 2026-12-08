@@ -6,7 +6,7 @@ import prisma from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { formatDate, formatMoney, fullName, prettyPhone } from "@/lib/format";
 import { curriculumLabel, relationshipLabel } from "@/lib/roles";
-import { dateKey, formatTime, hoursLabel, weekdayIso } from "@/lib/schedule";
+import { dateKey, formatSlot, formatTime, hoursLabel, weekdayIso } from "@/lib/schedule";
 import { Avatar, Badge, Card, EmptyState, PageHeader } from "@/components/ui/primitives";
 import { SessionRow } from "@/components/schedule/SessionRow";
 import { SessionActions } from "@/components/schedule/SessionActions";
@@ -48,6 +48,7 @@ export default async function StudentEnrollmentPage({ params }: { params: { id: 
           level: true,
           teacher: { include: { user: true } },
           slots: { where: { active: true } },
+          group: { select: { id: true, name: true, slots: { where: { active: true } } } },
           sessions: {
             where: { endsAt: { gte: now }, status: { in: ["SCHEDULED", "CANCELLED"] } },
             orderBy: { startsAt: "asc" },
@@ -149,6 +150,25 @@ export default async function StudentEnrollmentPage({ params }: { params: { id: 
                   </header>
                   <div className="grid gap-0 @3xl:grid-cols-[280px_minmax(0,1fr)]">
                     <div className="border-b border-line p-5 @3xl:border-b-0 @3xl:border-r">
+                      {e.group ? (
+                        <>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-navy-400">Group class</p>
+                          <p className="text-sm text-navy-700">
+                            Taught in{" "}
+                            <Link href={`/admin/groups/${e.group.id}`} className="font-semibold text-navy-900 underline-offset-2 hover:underline">
+                              {e.group.name}
+                            </Link>
+                            .
+                          </p>
+                          <ul className="mt-2 space-y-1 text-sm tabular-nums text-navy-600">
+                            {e.group.slots.map((x) => (
+                              <li key={x.id}>{formatSlot(x)}</li>
+                            ))}
+                          </ul>
+                          <p className="mt-2 text-xs text-navy-400">Weekly times, the class link and rates are managed on the group page.</p>
+                        </>
+                      ) : (
+                        <>
                       <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-navy-400">
                         Weekly times{weekly ? ` · ${hoursLabel(weekly)}` : ""}
                       </p>
@@ -157,6 +177,8 @@ export default async function StudentEnrollmentPage({ params }: { params: { id: 
                         <>
                           <p className="mb-2 mt-5 border-t border-line pt-4 text-[11px] font-semibold uppercase tracking-wider text-navy-400">Single lesson</p>
                           <OneOffLesson enrollmentId={e.id} active />
+                        </>
+                      )}
                         </>
                       )}
                     </div>

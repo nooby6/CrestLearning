@@ -50,6 +50,7 @@ export async function saveLessonRecord(sessionId: number, input: RecordInputT): 
     return { ok: false, error: (e as Error).message };
   }
   const { me, s } = ctx;
+  if (s.groupId) return { ok: false, error: "This is a group lesson. Record it from the lesson page, for the whole group." };
   if (s.status === "CANCELLED" || s.status === "RESCHEDULED") return { ok: false, error: "This session didn’t take place." };
   if (+s.startsAt > Date.now()) return { ok: false, error: "You can record a lesson once it has started." };
 
@@ -185,4 +186,89 @@ export async function saveWeeklyReport(input: ReportInputT): Promise<Result> {
   });
   refresh();
   return { ok: true, message: existing ? "Report updated" : "Report submitted" };
+}
+
+const GroupRecordInput = z.object({
+  topicsCovered: z.string().trim().min(3, "Describe what was covered").max(2000),
+  homework: z.string().trim().max(1000).optional(),
+  homeworkDue: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .or(z.literal("")),
+  students: z
+    .array(
+      z.object({
+        sessionId: z.number().int(),
+        attendance: z.enum(["PRESENT", "LATE", "ABSENT", "EXCUSED"]),
+        comment: z.string().trim().max(1000).optional(),
+      }),
+    )
+    .min(1),
+});
+export type GroupRecordInputT = z.input<typeof GroupRecordInput>;
+
+/**
+ * The record for a group lesson: topics and homework once for everyone, attendance and an optional comment
+ * for each student. Each student's copy of the lesson gets its own record, so their parent sees only their comment.
+ */
+export async function saveGroupLessonRecord(sessionId: number, input: GroupRecordInputT): Promise<Result> {
+  let ctx;
+  try {
+    ctx = await loadSessionFor(sessionId);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  const { me, s } = ctx;
+  if (!s.groupId) return { ok: false, error: "This isn’t a group lesson." };
+  if (s.status === "CANCELLED" || s.status === "RESCHEDULED") return { ok: false, error: "This lesson didn’t take place." };
+  if (+s.startsAt > Date.now()) return { ok: false, error: "You can record a lesson once it has started." };
+  const p = GroupRecordInput.safeParse(input);
+  if (!p.success) {
+    const missingAttendance = p.error.issues.some((i) => i.path.includes("attendance"));
+    return {
+      ok: false,
+      error: missingAttendance ? "Confirm every student’s attendance." : "Please describe what was covered.",
+      fieldErrors: Object.fromEntries(p.error.issues.map((i) => [i.path.join("."), i.message])),
+    };
+  }
+  const copies = await prisma.sessionInstance.findMany({
+    where: { groupId: s.groupId, startsAt: s.startsAt, status: { notIn: ["CANCELLED", "RESCHEDULED"] } },
+    include: { enrollment: true, attendances: true, progressNote: true },
+  });
+  const byId = new Map(copies.map((c) => [c.id, c]));
+  if (p.data.students.some((x) => !byId.has(x.sessionId))) return { ok: false, error: "The group changed while you were writing. Reload the page and try again." };
+  const missing = copies.filter((c) => !p.data.students.some((x) => x.sessionId === c.id));
+  if (missing.length) return { ok: false, error: "Confirm every student’s attendance." };
+
+  const d = p.data;
+  const shared = { topicsCovered: d.topicsCovered, homework: d.homework || null, homeworkDue: d.homeworkDue ? new Date(d.homeworkDue) : null };
+  const ops = d.students.flatMap((x) => {
+    const c = byId.get(x.sessionId)!;
+    const studentId = c.enrollment.studentId;
+    const auto = c.attendances.find((a) => a.userId === studentId);
+    const data = { ...shared, comment: x.comment || null };
+    return [
+      ...(auto && auto.status === x.attendance
+        ? []
+        : [
+            prisma.attendance.upsert({
+              where: { sessionId_userId: { sessionId: c.id, userId: studentId } },
+              create: { sessionId: c.id, userId: studentId, role: "STUDENT" as const, status: x.attendance, source: "MANUAL" as const, overriddenById: me.id },
+              update: { status: x.attendance, source: "MANUAL", overriddenById: me.id },
+            }),
+          ]),
+      prisma.progressNote.upsert({ where: { sessionId: c.id }, create: { sessionId: c.id, authorId: me.id, ...data }, update: data }),
+      prisma.sessionInstance.update({ where: { id: c.id }, data: { status: c.status === "SCHEDULED" || c.status === "MISSED" ? "HELD" : c.status } }),
+      prisma.attendance.upsert({
+        where: { sessionId_userId: { sessionId: c.id, userId: c.enrollment.teacherId } },
+        create: { sessionId: c.id, userId: c.enrollment.teacherId, role: "TEACHER", status: "PRESENT", source: "MANUAL", overriddenById: me.id },
+        update: {},
+      }),
+    ];
+  });
+  const had = copies.some((c) => c.progressNote);
+  await prisma.$transaction(ops);
+  refresh();
+  return { ok: true, message: had ? "Group lesson record updated" : `Group lesson recorded for ${copies.length} ${copies.length === 1 ? "student" : "students"}` };
 }
