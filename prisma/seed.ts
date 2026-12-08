@@ -132,10 +132,10 @@ async function main() {
   for (const [teacherId, studentId, code, slots] of enrollments) {
     const sp = studentProfiles[studentId];
     const subjectId = subjectByCode[code];
-    const enrollment = await prisma.enrollment.upsert({
-      where: { teacherId_studentId_subjectId: { teacherId, studentId, subjectId } },
-      update: {},
-      create: {
+    const enrollment =
+      (await prisma.enrollment.findFirst({ where: { teacherId, studentId, subjectId, groupId: null } })) ??
+      (await prisma.enrollment.create({
+      data: {
         teacherId,
         studentId,
         subjectId,
@@ -143,7 +143,7 @@ async function main() {
         levelId: levelByKey[levelKey(sp.curriculum, sp.level)].id,
         startDate: new Date(addDaysKey(weekStart, -21)),
       },
-    });
+    }));
     // One demo Google Meet link per student (one student left without, to show the office alert).
     if (studentId !== "seed_student_aarav") {
       await prisma.student.updateMany({

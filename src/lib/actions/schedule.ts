@@ -80,9 +80,8 @@ export async function createEnrollment(input: EnrollmentInputT): Promise<Result<
 
   const [teaches, existing, student] = await Promise.all([
     prisma.teacherSubject.findUnique({ where: { teacherId_subjectId: { teacherId: d.teacherId, subjectId: d.subjectId } } }),
-    prisma.enrollment.findUnique({
-      where: { teacherId_studentId_subjectId: { teacherId: d.teacherId, studentId: d.studentId, subjectId: d.subjectId } },
-    }),
+    // The 1:1 record (a place in a group class is separate).
+    prisma.enrollment.findFirst({ where: { teacherId: d.teacherId, studentId: d.studentId, subjectId: d.subjectId, groupId: null } }),
     prisma.student.findUnique({ where: { id: d.studentId } }),
   ]);
   if (!student) return { ok: false, error: "That student no longer exists." };

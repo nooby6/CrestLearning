@@ -221,12 +221,19 @@ export async function eligibleStudents(teacherId: string, subjectId: number) {
     include: { student: { include: { user: true, level: true } }, group: { select: { id: true, name: true } } },
     orderBy: { student: { user: { firstName: "asc" } } },
   });
-  return rows.map((e) => ({
-    id: e.studentId,
-    firstName: e.student.user.firstName,
-    lastName: e.student.user.lastName,
-    avatarUrl: e.student.user.avatarUrl,
-    meta: [e.student.level?.name, e.group?.name].filter(Boolean).join(" · ") || undefined,
-    groupId: e.group?.id ?? null,
-  }));
+  // A student may have 1:1 lessons and group places in the subject: list them once, with all their groups.
+  const byStudent = new Map<string, (typeof rows)[number][]>();
+  for (const e of rows) byStudent.set(e.studentId, [...(byStudent.get(e.studentId) ?? []), e]);
+  return Array.from(byStudent.values()).map((list) => {
+    const e = list[0];
+    const groups = list.filter((x) => x.group).map((x) => x.group!);
+    return {
+      id: e.studentId,
+      firstName: e.student.user.firstName,
+      lastName: e.student.user.lastName,
+      avatarUrl: e.student.user.avatarUrl,
+      meta: [e.student.level?.name, ...groups.map((g) => g.name)].filter(Boolean).join(" · ") || undefined,
+      groupIds: groups.map((g) => g.id),
+    };
+  });
 }

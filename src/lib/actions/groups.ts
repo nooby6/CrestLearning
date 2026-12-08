@@ -6,12 +6,12 @@ import prisma from "@/lib/prisma";
 import { assertRole } from "@/lib/auth";
 import { clearFutureSessions } from "@/lib/sessions";
 import { findGroupSlotConflicts, generateForGroup, generateForGroupSlot, type GroupConflict } from "@/lib/groups";
-import { TZ, dateKey, isHHMM } from "@/lib/schedule";
+import { TZ, dateKey, isHHMM, meetingRoomName, zonedToUtc } from "@/lib/schedule";
 import { parseMeetingLink } from "@/lib/meeting";
 
 type Result<T = undefined> =
   | { ok: true; data?: T; message?: string }
-  | { ok: false; error: string; conflicts?: GroupConflict[]; fieldErrors?: Record<string, string>; confirm?: string };
+  | { ok: false; error: string; conflicts?: GroupConflict[]; fieldErrors?: Record<string, string> };
 
 const refresh = (groupId?: number) => {
   for (const p of ["/admin", "/teacher", "/student", "/parent"]) revalidatePath(p, "layout");
@@ -85,10 +85,10 @@ export async function updateGroup(id: number, input: GroupInputT): Promise<Resul
 }
 
 /**
- * Adds a student. Their lessons for the group's weekly times are scheduled straight away.
- * If the student already has 1:1 lessons in this subject with this teacher, those become group lessons.
+ * Adds a student to the group: they get every upcoming group lesson from the group's weekly times.
+ * Their own 1:1 lessons, even in the same subject with the same teacher, carry on unchanged.
  */
-export async function addGroupMember(groupId: number, studentId: string, moveOneToOne = false): Promise<Result> {
+export async function addGroupMember(groupId: number, studentId: string): Promise<Result> {
   await assertRole("admin");
   const group = await prisma.teachingGroup.findUnique({ where: { id: groupId } });
   if (!group) return { ok: false, error: "Group not found." };
@@ -96,42 +96,135 @@ export async function addGroupMember(groupId: number, studentId: string, moveOne
   const student = await prisma.student.findUnique({ where: { id: studentId }, include: { user: true } });
   if (!student || !student.user.active) return { ok: false, error: "Student not found." };
 
-  const existing = await prisma.enrollment.findUnique({ where: { teacherId_studentId_subjectId: { teacherId: group.teacherId, studentId, subjectId: group.subjectId } } });
-  if (existing?.groupId === groupId && existing.status === "ACTIVE") return { ok: false, error: `${student.user.firstName} is already in this group.` };
-  if (existing?.groupId && existing.groupId !== groupId && existing.status === "ACTIVE")
-    return { ok: false, error: `${student.user.firstName} is already in another group for this subject with this teacher.` };
+  const place = await placeInGroup(groupId, studentId, "ACTIVE");
+  if (place.alreadyMember) return { ok: false, error: `${student.user.firstName} is already in this group.` };
+  const n = await generateForGroup(groupId, prisma, [place.id]);
+  refresh(groupId);
+  return { ok: true, message: `${student.user.firstName} added${n ? ` · ${n} group lessons scheduled` : ""}` };
+}
 
-  // Moving 1:1 lessons into a group stops the 1:1 weekly times: the office confirms that first.
-  if (existing && !existing.groupId && existing.status === "ACTIVE" && !moveOneToOne) {
-    const slots = await prisma.sessionSlot.count({ where: { enrollmentId: existing.id, active: true } });
-    if (slots)
-      return {
-        ok: false,
-        error: "Needs confirming",
-        confirm: `${student.user.firstName} already has 1:1 lessons in this subject with this teacher. Move them into the group? Their 1:1 weekly times stop and the group’s times take over. Past lessons are kept.`,
-      };
+/**
+ * The student's record for this group (created if needed). A student who only joins single lessons keeps
+ * a record that isn't a regular member ("ENDED"), so weekly lessons aren't scheduled for them.
+ */
+async function placeInGroup(groupId: number, studentId: string, as: "ACTIVE" | "GUEST") {
+  const group = await prisma.teachingGroup.findUniqueOrThrow({ where: { id: groupId } });
+  const existing = await prisma.enrollment.findFirst({ where: { groupId, studentId } });
+  const today = new Date(dateKey(new Date()));
+  if (existing) {
+    if (existing.status === "ACTIVE") return { id: existing.id, alreadyMember: as === "ACTIVE" };
+    if (as === "ACTIVE") await prisma.enrollment.update({ where: { id: existing.id }, data: { status: "ACTIVE", endDate: null, startDate: today } });
+    return { id: existing.id, alreadyMember: false };
+  }
+  const student = await prisma.student.findUniqueOrThrow({ where: { id: studentId } });
+  const e = await prisma.enrollment.create({
+    data: {
+      teacherId: group.teacherId,
+      studentId,
+      subjectId: group.subjectId,
+      curriculum: group.curriculum ?? student.curriculum,
+      levelId: group.levelId ?? student.levelId,
+      groupId,
+      startDate: today,
+      ...(as === "GUEST" ? { status: "ENDED" as const, endDate: today } : {}),
+    },
+  });
+  return { id: e.id, alreadyMember: false };
+}
+
+const OneOffInput = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date"),
+  startTime: z.string().refine(isHHMM, "Use HH:MM"),
+  durationMinutes: z.number().int().min(15).max(480),
+  mode: z.enum(["ONLINE", "IN_PERSON"]).default("IN_PERSON"),
+  room: z.string().trim().max(60).optional().nullable(),
+  /** Who comes: the group's members, plus anyone added just for this lesson. Empty = all members. */
+  studentIds: z.array(z.string()).max(60).optional(),
+});
+export type GroupOneOffInputT = z.input<typeof OneOffInput>;
+
+/**
+ * A single group lesson on one date (a practical, a lab session, a group activity) that doesn't repeat.
+ * By default everyone in the group comes; students who aren't members can be added for this lesson only.
+ */
+export async function addGroupOneOff(groupId: number, input: GroupOneOffInputT, force = false): Promise<Result> {
+  await assertRole("admin");
+  const p = OneOffInput.safeParse(input);
+  if (!p.success) return { ok: false, error: p.error.issues[0]?.message ?? "Check the date and time." };
+  const group = await prisma.teachingGroup.findUnique({ where: { id: groupId }, include: { subject: true, members: { where: { status: "ACTIVE" }, select: { studentId: true } } } });
+  if (!group || group.status !== "ACTIVE") return { ok: false, error: "Reopen the group before adding lessons." };
+  const [y, m, d] = p.data.date.split("-").map(Number);
+  const startsAt = zonedToUtc(y, m, d, p.data.startTime);
+  if (+startsAt < Date.now()) return { ok: false, error: "Pick a time in the future." };
+  const endsAt = new Date(+startsAt + p.data.durationMinutes * 60_000);
+  const studentIds = p.data.studentIds?.length ? Array.from(new Set(p.data.studentIds)) : group.members.map((x) => x.studentId);
+  if (!studentIds.length) return { ok: false, error: "Choose who comes to this lesson." };
+  if (await prisma.sessionInstance.count({ where: { groupId, startsAt } })) return { ok: false, error: "This group already has a lesson at that time." };
+
+  if (!force) {
+    const clash = await prisma.sessionInstance.findMany({
+      where: {
+        status: "SCHEDULED",
+        startsAt: { lt: endsAt },
+        endsAt: { gt: startsAt },
+        enrollment: { OR: [{ teacherId: group.teacherId }, { studentId: { in: studentIds } }] },
+      },
+      include: { enrollment: { include: { subject: true, student: { include: { user: true } }, teacher: { include: { user: true } } } }, group: { select: { name: true } } },
+      take: 20,
+    });
+    if (clash.length) {
+      const seen = new Set<string>();
+      const conflicts = clash
+        .map((c) => {
+          const isTeacher = c.enrollment.teacherId === group.teacherId;
+          return {
+            who: isTeacher ? ("teacher" as const) : ("student" as const),
+            name: isTeacher ? c.enrollment.teacher.user.firstName : c.enrollment.student.user.firstName,
+            label: `${c.group ? `${c.group.name} (group)` : c.enrollment.subject.name}, ${new Intl.DateTimeFormat("en-KE", { hour: "2-digit", minute: "2-digit", timeZone: TZ }).format(c.startsAt)}`,
+          };
+        })
+        .filter((c) => !seen.has(c.name + c.label) && seen.add(c.name + c.label));
+      return { ok: false, error: "That time clashes with other lessons.", conflicts };
+    }
   }
 
-  const today = new Date(dateKey(new Date()));
-  const enrollmentId = await prisma.$transaction(async (tx) => {
-    if (existing) {
-      // Their 1:1 times stop; the group's times take over.
-      await tx.sessionSlot.updateMany({ where: { enrollmentId: existing.id, active: true }, data: { active: false, validUntil: today } });
-      await clearFutureSessions({ enrollmentId: existing.id, groupId: null }, tx);
-      await tx.enrollment.update({
-        where: { id: existing.id },
-        data: { groupId, status: "ACTIVE", endDate: null, curriculum: group.curriculum ?? existing.curriculum, levelId: group.levelId ?? existing.levelId },
-      });
-      return existing.id;
-    }
-    const e = await tx.enrollment.create({
-      data: { teacherId: group.teacherId, studentId, subjectId: group.subjectId, curriculum: group.curriculum, levelId: group.levelId, groupId, startDate: today },
-    });
-    return e.id;
+  const places: number[] = [];
+  for (const sid of studentIds) places.push((await placeInGroup(groupId, sid, "GUEST")).id);
+  const room = p.data.mode === "IN_PERSON" ? p.data.room?.trim() || null : null;
+  await prisma.sessionInstance.createMany({
+    data: places.map((enrollmentId) => ({
+      enrollmentId,
+      groupId,
+      startsAt,
+      endsAt,
+      meetingRoom: meetingRoomName(group.subject.code),
+      mode: p.data.mode,
+      location: room,
+    })),
+    skipDuplicates: true,
   });
-  const n = await generateForGroup(groupId, prisma, [enrollmentId]);
   refresh(groupId);
-  return { ok: true, message: `${student.user.firstName} added${n ? ` · ${n} lessons scheduled` : ""}${existing && !existing.groupId ? " · their 1:1 times were stopped" : ""}` };
+  return { ok: true, message: `Group lesson booked for ${places.length} ${places.length === 1 ? "student" : "students"}` };
+}
+
+/** Brings one more student to a single group lesson, without making them a member of the group. */
+export async function addStudentToGroupLesson(sessionId: number, studentId: string): Promise<Result> {
+  await assertRole("admin");
+  const s = await prisma.sessionInstance.findUnique({ where: { id: sessionId } });
+  if (!s?.groupId) return { ok: false, error: "That isn’t a group lesson." };
+  if (s.status !== "SCHEDULED" || +s.endsAt < Date.now()) return { ok: false, error: "Only upcoming group lessons can take more students." };
+  const student = await prisma.student.findUnique({ where: { id: studentId }, include: { user: true } });
+  if (!student) return { ok: false, error: "Student not found." };
+  const place = await placeInGroup(s.groupId, studentId, "GUEST");
+  const already = await prisma.sessionInstance.findFirst({ where: { enrollmentId: place.id, startsAt: s.startsAt, status: { not: "CANCELLED" } } });
+  if (already) return { ok: false, error: `${student.user.firstName} is already in this lesson.` };
+  const group = await prisma.teachingGroup.findUniqueOrThrow({ where: { id: s.groupId }, include: { subject: true } });
+  await prisma.sessionInstance.create({
+    data: { enrollmentId: place.id, groupId: s.groupId, groupSlotId: s.groupSlotId, startsAt: s.startsAt, endsAt: s.endsAt, meetingRoom: meetingRoomName(group.subject.code), mode: s.mode, location: s.location },
+  });
+  refresh(s.groupId);
+  revalidatePath(`/admin/sessions/${sessionId}`);
+  return { ok: true, message: `${student.user.firstName} added to this lesson only` };
 }
 
 /** Takes a student out of the group: their upcoming group lessons go, their history stays. */
@@ -144,7 +237,7 @@ export async function removeGroupMember(enrollmentId: number): Promise<Result> {
     return clearFutureSessions({ enrollmentId }, tx);
   });
   refresh(e.groupId);
-  return { ok: true, message: `${e.student.user.firstName} removed from the group${n ? ` · ${n} upcoming lessons removed` : ""}` };
+  return { ok: true, message: `${e.student.user.firstName} removed from the group${n ? ` · ${n} upcoming group lessons removed` : ""}. Their 1:1 lessons are unchanged.` };
 }
 
 const SlotInput = z.object({

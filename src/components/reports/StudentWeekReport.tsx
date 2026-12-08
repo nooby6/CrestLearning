@@ -16,7 +16,9 @@ export function StudentWeekReport({
   const counted = items.reduce((a, d) => a + d.countedForAttendance, 0);
   const attended = items.reduce((a, d) => a + d.attended, 0);
   const held = items.reduce((a, d) => a + d.held, 0);
-  const written = items.filter((d) => d.report).length;
+  // Group lessons have no separate weekly report: their lesson notes speak for them.
+  const reportable = items.filter((d) => !d.enrollment.groupId);
+  const written = reportable.filter((d) => d.report).length;
 
   return (
     <section className="card overflow-hidden break-inside-avoid print:shadow-none">
@@ -31,7 +33,7 @@ export function StudentWeekReport({
         <dl className="grid grid-cols-3 gap-6 text-center">
           <Stat label="Lessons held" value={held} />
           <Stat label="Attendance" value={counted ? `${Math.round((attended / counted) * 100)}%` : "—"} hint={counted ? `${attended} of ${counted}` : undefined} />
-          <Stat label="Reports" value={`${written}/${items.length}`} />
+          <Stat label="Reports" value={`${written}/${reportable.length}`} />
         </dl>
       </header>
 
@@ -47,10 +49,15 @@ export function StudentWeekReport({
                 <div>
                   <div className="mb-3 flex items-center gap-2">
                     <span className={`h-5 w-1 border-l-[3px] ${tintFor(e.subject.code)}`} />
-                    <h3 className="font-display text-base font-semibold text-navy-900">{e.subject.name}</h3>
+                    <h3 className="font-display text-base font-semibold text-navy-900">
+                      {e.subject.name}
+                      {e.group && <span className="font-normal text-navy-500"> · group: {e.group.name}</span>}
+                    </h3>
                     <span className="text-sm text-navy-400">· {fullName(e.teacher.user)}</span>
                   </div>
-                  {r ? (
+                  {e.groupId && !r ? (
+                    <p className="text-sm text-navy-500">Group lessons and practicals. The teacher’s notes for each lesson, including any note about your child, are alongside.</p>
+                  ) : r ? (
                     <div className="space-y-3 text-sm">
                       <p className="whitespace-pre-line leading-relaxed text-navy-800">{r.summary}</p>
                       {r.strengths && (

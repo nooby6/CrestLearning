@@ -15,6 +15,7 @@ import { LessonRecordForm } from "./LessonRecordForm";
 import { GroupLessonRecordForm } from "./GroupLessonRecordForm";
 import { groupLessonRoster } from "@/lib/groups";
 import { ATTENDANCE_LABEL } from "@/lib/classroom";
+import { AddToGroupLesson } from "@/app/(dashboard)/admin/groups/GroupControls";
 import { sessionLink } from "@/lib/meeting";
 import { ModeTag, roomOf } from "@/components/schedule/ModeTag";
 
@@ -48,6 +49,15 @@ export async function SessionDetail({
   });
   if (!s) notFound();
   const roster = s.groupId ? await groupLessonRoster({ groupId: s.groupId, startsAt: s.startsAt }) : null;
+  // The office can bring another student to an upcoming group lesson, for that lesson only.
+  const addable =
+    roster && portal === "admin" && s.status === "SCHEDULED" && +s.endsAt > Date.now()
+      ? await prisma.student.findMany({
+          where: { user: { active: true }, id: { notIn: roster.students.map((x) => x.studentId) } },
+          include: { user: true, level: true },
+          orderBy: { user: { firstName: "asc" } },
+        })
+      : null;
   const office = portal === "admin"; // admin pages are guarded by requireRole("admin")
   const isTeacher = !office;
   if (isTeacher && s.enrollment.teacherId !== me.id) notFound();
@@ -182,6 +192,14 @@ export async function SessionDetail({
                     </span>
                   </li>
                 ))}
+                {addable && (
+                  <li className="py-3">
+                    <AddToGroupLesson
+                      sessionId={s.id}
+                      candidates={addable.map((x) => ({ id: x.id, firstName: x.user.firstName, lastName: x.user.lastName, avatarUrl: x.user.avatarUrl, meta: x.level?.name ?? undefined }))}
+                    />
+                  </li>
+                )}
                 <li className="flex items-center justify-between py-2.5 text-sm">
                   <span className="text-navy-800">{fullName(e.teacher.user)} (teacher)</span>
                   <span className="text-navy-500">

@@ -8,7 +8,7 @@ import { formatTimeRange } from "@/lib/schedule";
 import { onePerGroupLesson } from "@/lib/groups";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";
 import { ModeTag } from "@/components/schedule/ModeTag";
-import { GroupForm, GroupMembers, GroupSlots, GroupStatusControls } from "../GroupControls";
+import { GroupForm, GroupMembers, GroupOneOff, GroupSlots, GroupStatusControls } from "../GroupControls";
 import { groupFormData } from "../data";
 
 export const metadata = { title: "Group class" };
@@ -55,7 +55,7 @@ export default async function GroupPage({ params }: { params: { id: string } }) 
       />
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
-          <Card title="Students" description="Each student gets their own copy of every group lesson: their own attendance, notes and reports.">
+          <Card title="Members" description="Members come to every weekly group lesson. Their own 1:1 lessons carry on as usual. To bring someone to a single lesson, use a one-off lesson or the lesson’s page.">
             <GroupMembers
               groupId={g.id}
               active={active}
@@ -67,16 +67,27 @@ export default async function GroupPage({ params }: { params: { id: string } }) 
               candidates={students.map((s) => ({ id: s.id, firstName: s.user.firstName, lastName: s.user.lastName, avatarUrl: s.user.avatarUrl, meta: s.level?.name ?? undefined }))}
             />
           </Card>
-          <Card title="Weekly times" description="Each time schedules a lesson for every student in the group, six weeks ahead.">
+          <Card title="Weekly times" description="Optional. Each weekly time schedules a group lesson for every member, six weeks ahead.">
             <GroupSlots
               groupId={g.id}
               active={active}
               slots={g.slots.map((s) => ({ id: s.id, weekday: s.weekday, startTime: s.startTime, durationMinutes: s.durationMinutes, mode: s.mode, room: s.room }))}
             />
           </Card>
+          <Card title="One-off lessons" description="A single group lesson on one date, such as a practical or a lab session. Choose which members come and bring other students for that lesson only.">
+            {active ? (
+              <GroupOneOff
+                groupId={g.id}
+                members={g.members.map((m) => ({ id: m.studentId, name: fullName(m.student.user) }))}
+                others={students.map((s) => ({ id: s.id, firstName: s.user.firstName, lastName: s.user.lastName, avatarUrl: s.user.avatarUrl, meta: s.level?.name ?? undefined }))}
+              />
+            ) : (
+              <p className="text-sm text-navy-400">Reopen the group to book lessons.</p>
+            )}
+          </Card>
           <Card title="Coming up">
             {upcoming.length === 0 ? (
-              <p className="text-sm text-navy-400">No lessons scheduled. Add students and a weekly time.</p>
+              <p className="text-sm text-navy-400">No group lessons coming up. Add a weekly time or book a one-off lesson.</p>
             ) : (
               <ul className="-my-2 divide-y divide-line">
                 {upcoming.map((s) => (

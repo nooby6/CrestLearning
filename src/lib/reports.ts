@@ -28,6 +28,7 @@ export async function weekDigest(where: Prisma.EnrollmentWhereInput, weekKey: st
       level: true,
       teacher: { include: { user: true } },
       student: { include: { user: true, level: true } },
+      group: { select: { name: true } },
       weeklyReports: { where: { weekStart: new Date(weekKey) }, include: { author: true } },
       sessions: {
         where: { startsAt: { gte: from, lt: to }, status: { not: "RESCHEDULED" } },

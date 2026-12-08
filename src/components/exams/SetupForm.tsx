@@ -8,7 +8,7 @@ import { FileUp, Keyboard, Loader2 } from "lucide-react";
 import { createAssessment, updateAssessment, type SetupInputT } from "@/lib/actions/exams";
 import { CheckList } from "@/components/ui/CheckList";
 
-export type SetupStudent = { id: string; firstName: string; lastName: string; meta?: string; groupId: number | null };
+export type SetupStudent = { id: string; firstName: string; lastName: string; meta?: string; groupIds: number[] };
 export type SetupSubject = { id: number; name: string; students: SetupStudent[]; groups: { id: number; name: string }[] };
 export type SetupValues = {
   title: string;
@@ -180,7 +180,7 @@ export function SetupForm({
                   key={g.id}
                   type="button"
                   className="font-semibold text-navy-600 underline-offset-2 hover:underline"
-                  onClick={() => set({ studentIds: Array.from(new Set([...v.studentIds, ...students.filter((s) => s.groupId === g.id).map((s) => s.id)])) })}
+                  onClick={() => set({ studentIds: Array.from(new Set([...v.studentIds, ...students.filter((s) => s.groupIds.includes(g.id)).map((s) => s.id)])) })}
                 >
                   Add {g.name}
                 </button>

@@ -17,6 +17,7 @@ export default async function TeacherStudents() {
       subject: true,
       level: true,
       slots: { where: { active: true } },
+      group: { select: { name: true, slots: { where: { active: true } } } },
       sessions: { where: { status: "SCHEDULED", startsAt: { gt: now } }, orderBy: { startsAt: "asc" }, take: 1 },
       student: {
         include: {
@@ -62,7 +63,10 @@ export default async function TeacherStudents() {
                   {list.map((e) => (
                     <li key={e.id} className="px-5 py-3">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-medium text-navy-900">{e.subject.name}</p>
+                        <p className="text-sm font-medium text-navy-900">
+                          {e.subject.name}
+                          {e.group && <span className="font-normal text-navy-500"> · group: {e.group.name}</span>}
+                        </p>
                         {e.status === "PAUSED" ? (
                           <Badge tone="amber">Paused</Badge>
                         ) : e.sessions[0] ? (
@@ -72,7 +76,7 @@ export default async function TeacherStudents() {
                         ) : null}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1">
-                        {[...e.slots]
+                        {[...(e.group ? e.group.slots : e.slots)]
                           .sort((a, b) => weekdayIso(a.weekday) - weekdayIso(b.weekday))
                           .map((sl) => (
                             <Badge key={sl.id} tone="slate">

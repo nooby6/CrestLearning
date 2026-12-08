@@ -257,7 +257,7 @@ model Enrollment {
   endDate           DateTime?        @db.Date
   /// Optional per-enrollment overrides (KES cents).
   teacherHourlyRate Int?
-  /// Set when the student takes this subject in a group class. The group's timetable then drives the lessons.
+  /// Set when this record is the student's place in a group class (separate from any 1:1 lessons they also have).
   groupId           Int?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
@@ -276,7 +276,9 @@ model Enrollment {
   invoiceLines  InvoiceLine[]
   weeklyReports WeeklyReport[]
 
-  @@unique([teacherId, studentId, subjectId])
+  /// One 1:1 record per teacher, student and subject, and one membership per group and student. Both are
+  /// partial unique indexes in the migration (20261208140000), as Prisma can't express them.
+  @@index([teacherId, studentId, subjectId])
   @@index([studentId, status])
   @@index([teacherId, status])
   @@index([groupId])

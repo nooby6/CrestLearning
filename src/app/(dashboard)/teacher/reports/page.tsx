@@ -17,7 +17,7 @@ export default async function TeacherReportsPage({ searchParams }: { searchParam
   const thisWeek = mondayOf(dateKey(new Date()));
   const weekKey = resolveWeek(searchParams.week);
   const future = weekKey > thisWeek;
-  const digest = future ? [] : await weekDigest({ teacherId: me.id }, weekKey);
+  const digest = future ? [] : await weekDigest({ teacherId: me.id, groupId: null }, weekKey);
   const sunday = addDaysKey(weekKey, 6);
   const overdue = dateKey(new Date()) > sunday;
   const done = digest.filter((d) => d.report).length;

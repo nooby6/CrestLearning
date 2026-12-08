@@ -55,6 +55,7 @@ export default async function TeacherHome() {
     prisma.enrollment.count({
       where: {
         teacherId: me.id,
+        groupId: null, // weekly reports are for 1:1 subjects; group lessons are covered by their lesson records
         sessions: { some: { status: "HELD", startsAt: { gte: keyToUtcStart(lastWeek), lt: keyToUtcStart(weekKey) } } },
         weeklyReports: { none: { weekStart: new Date(lastWeek) } },
       },
