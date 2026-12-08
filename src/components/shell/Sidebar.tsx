@@ -81,6 +81,9 @@ function NavList({ items, onNavigate, badges }: { items: NavItem[]; onNavigate?:
           <li key={item.href}>
             <Link
               href={item.href}
+              // No background prefetch: every portal page is rendered per request, so prefetching all ~15 menu
+              // links on each page view only started that many extra server requests.
+              prefetch={false}
               onClick={onNavigate}
               aria-current={isActive ? "page" : undefined}
               className={clsx(

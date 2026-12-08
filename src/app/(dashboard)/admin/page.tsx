@@ -12,10 +12,13 @@ import { adminInsights } from "@/lib/insights";
 import { dayLabel, lastEndedPeriod, periodLabel, periodSummary } from "@/lib/payouts";
 import { AlertTriangle, Banknote, BarChart3, Wallet } from "lucide-react";
 import { financeSummary } from "@/lib/finance";
+import { yearReport } from "@/lib/finance-report";
+import { dateKey } from "@/lib/schedule";
+import { YearFinance } from "@/components/finance/YearFinance";
 
 export const metadata = { title: "Overview" };
 
-export default async function AdminOverview() {
+export default async function AdminOverview({ searchParams }: { searchParams: { year?: string } }) {
   const me = await requireRole("admin");
 
   await finaliseEndedSessionsThrottled();
@@ -23,6 +26,9 @@ export default async function AdminOverview() {
   const payPeriod = lastEndedPeriod();
   const payP = periodSummary(payPeriod);
   const feesP = financeSummary();
+  const thisYear = Number(dateKey(new Date()).slice(0, 4));
+  const year = /^\d{4}$/.test(searchParams.year ?? "") ? Math.min(thisYear, Math.max(2020, Number(searchParams.year))) : thisYear;
+  const moneyP = yearReport(year);
   const [students, parents, teachers, enrolledStudents, subjectsTaught, orphanStudents, childlessParents, recent, unrecorded, noLink] = await Promise.all([
     prisma.student.count({ where: { user: { active: true } } }),
     prisma.parent.count({ where: { user: { active: true } } }),
@@ -104,6 +110,8 @@ export default async function AdminOverview() {
         <StatCard tone="teal" label="Teachers" value={teachers} icon={Presentation} href="/admin/people?role=teacher" />
         <StatCard tone="gold" label="Parents" value={parents} icon={HeartHandshake} href="/admin/people?role=parent" />
       </div>
+
+      <YearFinance r={await moneyP} thisYear={thisYear} />
 
 
       <div className="mt-6 grid items-start gap-6 lg:grid-cols-3">

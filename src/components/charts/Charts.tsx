@@ -282,3 +282,80 @@ export function HBars({ data }: { data: { label: string; value: number; display:
     </ul>
   );
 }
+
+/* ------------------------------------------------------------------ grouped money columns */
+
+/** "Ksh 1.2M", "Ksh 85k", "Ksh 900" for axis labels (amounts in cents). */
+const shortKes = (cents: number) => {
+  const v = cents / 100;
+  if (v >= 1_000_000) return `${Math.round((v / 1_000_000) * 10) / 10}M`;
+  if (v >= 1_000) return `${Math.round((v / 1_000) * 10) / 10}k`;
+  return String(Math.round(v));
+};
+const fullKes = (cents: number) => `Ksh ${(cents / 100).toLocaleString("en-KE", { maximumFractionDigits: 0 })}`;
+
+/** Two columns per period, side by side (e.g. money collected and money spent each month). One axis, in Ksh. */
+export function MoneyColumns({ data, series, height = 260 }: { data: { label: string; values: [number, number] }[]; series: [string, string]; height?: number }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const pad = { ...PAD, left: 48 };
+  const max = niceMax(Math.max(0, ...data.flatMap((d) => d.values)));
+  const plotW = Math.max(0, width - pad.left - pad.right);
+  const plotH = height - pad.top - pad.bottom;
+  const band = data.length ? plotW / data.length : 0;
+  const barW = Math.max(3, Math.min(18, band * 0.32));
+  const y = (v: number) => pad.top + plotH - (v / max) * plotH;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => max * t);
+
+  return (
+    <div ref={ref} className="relative" style={{ height }}>
+      {width > 0 && (
+        <svg width={width} height={height} role="img" aria-label={`${series[0]} and ${series[1]} by month`}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />
+              <text x={pad.left - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill={MUTED}>
+                {shortKes(t)}
+              </text>
+            </g>
+          ))}
+          {data.map((d, i) => {
+            const cx = pad.left + band * i + band / 2;
+            return (
+              <g key={d.label} opacity={hover === null || hover === i ? 1 : 0.45}>
+                {d.values.map((v, s) => {
+                  if (!v) return null;
+                  const x0 = s === 0 ? cx - barW - 1 : cx + 1; // 2px gap between the pair
+                  return <rect key={s} x={x0} y={y(v)} width={barW} height={Math.max(1, y(0) - y(v))} fill={SERIES[s]} />;
+                })}
+                {(band >= 34 || i % 2 === 0) && (
+                  <text x={cx} y={height - 8} textAnchor="middle" fontSize={11} fill={MUTED}>
+                    {d.label}
+                  </text>
+                )}
+                <rect x={pad.left + band * i} y={pad.top} width={band} height={plotH} fill="transparent" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
+              </g>
+            );
+          })}
+          <line x1={pad.left} x2={width - pad.right} y1={y(0)} y2={y(0)} stroke="#C9CFDF" strokeWidth={1} />
+        </svg>
+      )}
+      {hover !== null && width > 0 && (
+        <Tooltip x={pad.left + band * hover + band / 2} y={y(Math.max(...data[hover].values))} width={width}>
+          <p className="mb-1 font-semibold text-navy-900">{data[hover].label}</p>
+          {series.map((s, i) => (
+            <p key={s} className="flex items-center gap-2 text-navy-600">
+              <span className="h-2 w-2 rounded-sm" style={{ background: SERIES[i] }} />
+              {s}
+              <span className="ml-auto pl-4 font-semibold tabular-nums text-navy-900">{fullKes(data[hover].values[i])}</span>
+            </p>
+          ))}
+          <p className="mt-1 flex items-center gap-2 border-t border-line pt-1 text-navy-600">
+            Kept
+            <span className="ml-auto pl-4 font-semibold tabular-nums text-navy-900">{fullKes(data[hover].values[0] - data[hover].values[1])}</span>
+          </p>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
