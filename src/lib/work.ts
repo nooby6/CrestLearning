@@ -167,6 +167,10 @@ export async function canOpenFile(user: CurrentUser, file: { id: string; purpose
     });
     for (const l of links) if (await canSeeEnrollmentWork(user, l.submission.enrollmentId)) return true;
   }
+  if (file.purpose === "exam" || file.purpose === "script") {
+    const { canOpenExamFile } = await import("./exams");
+    return canOpenExamFile(user, file.id, file.purpose);
+  }
   return false;
 }
 

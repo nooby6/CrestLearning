@@ -8,7 +8,15 @@ export async function removeOrphanFiles(): Promise<number> {
   const avatars = await prisma.user.findMany({ where: { avatarUrl: { startsWith: "/files/" } }, select: { avatarUrl: true } });
   const avatarIds = avatars.map((u) => u.avatarUrl!.slice("/files/".length));
   const orphans = await prisma.storedFile.findMany({
-    where: { createdAt: { lt: cutoff }, resources: { none: {} }, submissionFiles: { none: {} }, id: { notIn: avatarIds } },
+    where: {
+      createdAt: { lt: cutoff },
+      resources: { none: {} },
+      submissionFiles: { none: {} },
+      examPapers: { none: {} },
+      examSchemes: { none: {} },
+      attemptFiles: { none: {} },
+      id: { notIn: avatarIds },
+    },
     select: { id: true },
     take: 500,
   });

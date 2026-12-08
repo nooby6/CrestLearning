@@ -100,7 +100,7 @@ export function FileDrop({
   hint,
   onBusyChange,
 }: {
-  purpose: "resource" | "submission" | "avatar";
+  purpose: "resource" | "submission" | "avatar" | "exam" | "script";
   value: FileInfo[];
   onChange: (files: FileInfo[]) => void;
   multiple?: boolean;

@@ -14,6 +14,8 @@ const MB = 1024 * 1024;
 export const BLOB_LIMITS: Record<string, number> = {
   resource: 2000 * MB, // documents, past papers, videos from teachers and the office
   submission: 250 * MB, // students' turned-in work
+  exam: 100 * MB, // question papers and mark schemes
+  script: 100 * MB, // students' written exam answers
 };
 
 /** A short-lived signed link to a private blob — handed out only after an access check. */

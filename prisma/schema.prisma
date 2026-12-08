@@ -85,6 +85,8 @@ model User {
   workCommentsResolved  WorkComment[]           @relation("WorkCommentResolver")
   submissionsReviewed   Submission[]
   payoutsConfirmed      TeacherPayout[]         @relation("PayoutConfirmedBy")
+  attemptsApproved      AssessmentAttempt[]     @relation("AttemptTeacherApproved")
+  attemptsReleased      AssessmentAttempt[]     @relation("AttemptReleased")
   walletEntries         WalletEntry[]           @relation("WalletEntryBy")
   paymentsRecorded      Payment[]               @relation("PaymentRecordedBy")
   announcementsAuthored Announcement[]
@@ -112,6 +114,8 @@ model Student {
   invoices    Invoice[]
   reports     ParentReport[]
   submissions Submission[]
+  examTargets AssessmentTarget[]
+  attempts    AssessmentAttempt[]
 }
 
 model Teacher {
@@ -139,6 +143,7 @@ model Teacher {
   payouts     TeacherPayout[]
   resources   Resource[]
   groups      TeachingGroup[]
+  assessments Assessment[]
 }
 
 model Parent {
@@ -205,6 +210,7 @@ model Subject {
   enrollments Enrollment[]
   resources   Resource[]
   groups      TeachingGroup[]
+  assessments Assessment[]
 }
 
 /// Curriculum-specific level, e.g. Cambridge "IGCSE Year 10", CBE "Grade 7", IB "DP1".
@@ -218,6 +224,7 @@ model Level {
   enrollments Enrollment[]
   resources   Resource[]
   groups      TeachingGroup[]
+  assessments Assessment[]
 
   @@unique([curriculum, name])
 }
@@ -255,10 +262,10 @@ model Enrollment {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
-  teacher Teacher @relation(fields: [teacherId], references: [id])
-  student Student @relation(fields: [studentId], references: [id])
-  subject Subject @relation(fields: [subjectId], references: [id])
-  level   Level?  @relation(fields: [levelId], references: [id])
+  teacher Teacher        @relation(fields: [teacherId], references: [id])
+  student Student        @relation(fields: [studentId], references: [id])
+  subject Subject        @relation(fields: [subjectId], references: [id])
+  level   Level?         @relation(fields: [levelId], references: [id])
   group   TeachingGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   slots         SessionSlot[]
@@ -295,12 +302,13 @@ model TeachingGroup {
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
 
-  teacher  Teacher           @relation(fields: [teacherId], references: [id])
-  subject  Subject           @relation(fields: [subjectId], references: [id])
-  level    Level?            @relation(fields: [levelId], references: [id])
-  members  Enrollment[]
-  slots    GroupSlot[]
-  sessions SessionInstance[]
+  teacher     Teacher           @relation(fields: [teacherId], references: [id])
+  subject     Subject           @relation(fields: [subjectId], references: [id])
+  level       Level?            @relation(fields: [levelId], references: [id])
+  members     Enrollment[]
+  slots       GroupSlot[]
+  sessions    SessionInstance[]
+  assessments Assessment[]
 
   @@index([teacherId, status])
 }
@@ -352,11 +360,11 @@ model SessionSlot {
   mode            SessionMode @default(ONLINE)
   /// For in-person lessons: the room, e.g. "Lab 1". Copied to each lesson's `location`.
   room            String?
-  timezone        String    @default("Africa/Nairobi")
-  validFrom       DateTime  @default(now()) @db.Date
-  validUntil      DateTime? @db.Date
-  active          Boolean   @default(true)
-  createdAt       DateTime  @default(now())
+  timezone        String      @default("Africa/Nairobi")
+  validFrom       DateTime    @default(now()) @db.Date
+  validUntil      DateTime?   @db.Date
+  active          Boolean     @default(true)
+  createdAt       DateTime    @default(now())
 
   enrollment Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   sessions   SessionInstance[]
@@ -574,6 +582,9 @@ model StoredFile {
   data            StoredFileData?
   resources       Resource[]
   submissionFiles SubmissionFile[]
+  examPapers      Assessment[]     @relation("AssessmentPaper")
+  examSchemes     Assessment[]     @relation("AssessmentMarkScheme")
+  attemptFiles    AttemptFile[]
 
   @@index([purpose, createdAt])
 }
@@ -971,4 +982,198 @@ model Enquiry {
 
   @@index([status, createdAt])
   @@index([ipHash, createdAt])
+}
+
+// ============================================================
+// 7. EXAMS AND CATS
+// ============================================================
+
+enum AssessmentKind {
+  EXAM
+  CAT
+}
+
+enum AssessmentStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+/// How students answer: typed in the portal, or by uploading their written script (PDF or photos).
+enum AnswerMode {
+  ONLINE
+  UPLOAD
+}
+
+enum QuestionType {
+  MCQ
+  NUMERIC
+  SHORT
+  LONG
+}
+
+/// Where a student's script is: sitting it, handed in, being marked, marked (awaiting the teacher),
+/// approved by the teacher (awaiting the office), or released to the student and parents.
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  MARKING
+  MARKED
+  TEACHER_APPROVED
+  RELEASED
+}
+
+enum AiJobStatus {
+  NONE
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+/// An exam or a CAT set by a teacher for some of their students.
+model Assessment {
+  id               Int              @id @default(autoincrement())
+  title            String
+  kind             AssessmentKind   @default(CAT)
+  teacherId        String
+  subjectId        Int
+  levelId          Int?
+  groupId          Int?
+  instructions     String?
+  answerMode       AnswerMode       @default(ONLINE)
+  /// Time allowed once a student starts. Null = no time limit (only the closing time).
+  durationMinutes  Int?
+  opensAt          DateTime?
+  closesAt         DateTime?
+  status           AssessmentStatus @default(DRAFT)
+  /// The question paper and mark scheme as uploaded (PDFs), when the teacher used a past paper.
+  paperFileId      String?
+  markSchemeFileId String?
+  /// Reading questions and marks out of the uploaded paper and mark scheme.
+  importStatus     AiJobStatus      @default(NONE)
+  importError      String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  teacher    Teacher              @relation(fields: [teacherId], references: [id])
+  subject    Subject              @relation(fields: [subjectId], references: [id])
+  level      Level?               @relation(fields: [levelId], references: [id])
+  group      TeachingGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  paper      StoredFile?          @relation("AssessmentPaper", fields: [paperFileId], references: [id], onDelete: SetNull)
+  markScheme StoredFile?          @relation("AssessmentMarkScheme", fields: [markSchemeFileId], references: [id], onDelete: SetNull)
+  questions  AssessmentQuestion[]
+  targets    AssessmentTarget[]
+  attempts   AssessmentAttempt[]
+
+  @@index([teacherId, status])
+  @@index([status, closesAt])
+}
+
+model AssessmentQuestion {
+  id           Int          @id @default(autoincrement())
+  assessmentId Int
+  position     Int
+  /// As printed on the paper, e.g. "3(b)(ii)".
+  label        String
+  type         QuestionType
+  prompt       String
+  /// Multiple choice: the options, in order (A, B, C…).
+  options      Json?
+  /// The correct answer: MCQ "B"; numeric "9.81"; short answers "photosynthesis|photo-synthesis" (any of these).
+  answer       String?
+  /// Numeric: how far an answer may be from the correct one and still count.
+  tolerance    Float?
+  /// What earns the marks, for written answers (and for the teacher's own reference).
+  markScheme   String?
+  marks        Int          @default(1)
+
+  assessment Assessment      @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  answers    AttemptAnswer[]
+
+  @@index([assessmentId, position])
+}
+
+/// Who sits it.
+model AssessmentTarget {
+  assessmentId Int
+  studentId    String
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([assessmentId, studentId])
+}
+
+model AssessmentAttempt {
+  id                  Int           @id @default(autoincrement())
+  assessmentId        Int
+  studentId           String
+  status              AttemptStatus @default(IN_PROGRESS)
+  startedAt           DateTime      @default(now())
+  /// When time runs out for this student (start + time allowed, capped at the closing time).
+  deadlineAt          DateTime?
+  submittedAt         DateTime?
+  score               Float?
+  maxScore            Int           @default(0)
+  aiStatus            AiJobStatus   @default(NONE)
+  aiError             String?
+  aiStartedAt         DateTime?
+  teacherComment      String?
+  teacherApprovedAt   DateTime?
+  teacherApprovedById String?
+  /// The office's note when it sends marks back to the teacher.
+  officeNote          String?
+  releasedAt          DateTime?
+  releasedById        String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  assessment        Assessment      @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student           Student         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  teacherApprovedBy User?           @relation("AttemptTeacherApproved", fields: [teacherApprovedById], references: [id], onDelete: SetNull)
+  releasedBy        User?           @relation("AttemptReleased", fields: [releasedById], references: [id], onDelete: SetNull)
+  answers           AttemptAnswer[]
+  files             AttemptFile[]
+
+  @@unique([assessmentId, studentId])
+  @@index([status])
+  @@index([aiStatus])
+}
+
+model AttemptAnswer {
+  id           Int     @id @default(autoincrement())
+  attemptId    Int
+  questionId   Int
+  /// What the student typed or chose.
+  response     String?
+  /// For uploaded scripts: what the student wrote for this question, as read from the script.
+  transcript   String?
+  /// Marked automatically (multiple choice, numbers, short answers).
+  autoScore    Float?
+  /// Suggested by AI marking against the mark scheme, with its reason and how sure it is.
+  aiScore      Float?
+  aiReason     String?
+  aiConfidence String?
+  /// The mark that counts: the teacher's, or the automatic/AI mark until the teacher changes it.
+  finalScore   Float?
+  feedback     String?
+
+  attempt  AssessmentAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionId])
+}
+
+/// A page or PDF of a student's handwritten script.
+model AttemptFile {
+  id        Int    @id @default(autoincrement())
+  attemptId Int
+  fileId    String
+  position  Int    @default(0)
+
+  attempt AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  file    StoredFile        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, fileId])
 }
