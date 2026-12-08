@@ -5,15 +5,13 @@ import { requireRole } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { formatTime } from "@/lib/schedule";
 import { KIND_LABEL, examWindow, handInOverdue } from "@/lib/exams";
-import { markInBackground } from "@/lib/exam-ai";
 import { Badge, EmptyState, PageHeader } from "@/components/ui/primitives";
 
 export const metadata = { title: "Exams & CATs" };
-export const maxDuration = 300;
 
 export default async function StudentExamsPage() {
   const me = await requireRole("student");
-  markInBackground(await handInOverdue({ studentId: me.id }));
+  await handInOverdue({ studentId: me.id });
   const exams = await prisma.assessment.findMany({
     where: { status: { not: "DRAFT" }, targets: { some: { studentId: me.id } } },
     include: { subject: true, attempts: { where: { studentId: me.id } } },

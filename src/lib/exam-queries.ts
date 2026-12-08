@@ -73,11 +73,7 @@ export async function scriptData(attemptId: number) {
       correct,
       markScheme: q.markScheme,
       response,
-      transcript: a?.transcript ?? null,
       autoScore: a?.autoScore ?? null,
-      aiScore: a?.aiScore ?? null,
-      aiReason: a?.aiReason ?? null,
-      aiConfidence: a?.aiConfidence ?? null,
       finalScore: a?.finalScore ?? null,
       feedback: a?.feedback ?? null,
     };

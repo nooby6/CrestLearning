@@ -1,10 +1,10 @@
 import clsx from "clsx";
 import { countedScore } from "@/lib/exams";
 
-type Q = { questionId: number; label: string; prompt: string; marks: number; correct: string | null; response: string | null; transcript: string | null; autoScore: number | null; aiScore: number | null; finalScore: number | null; feedback: string | null };
+type Q = { questionId: number; label: string; prompt: string; marks: number; correct: string | null; response: string | null; autoScore: number | null; finalScore: number | null; feedback: string | null };
 
 /** Released results: the total, each question's mark and feedback, and the teacher's comment. */
-export function ResultView({ questions, score, maxScore, teacherComment, teacherName, showAnswers = true }: { questions: Q[]; score: number | null; maxScore: number; teacherComment: string | null; teacherName: string; showAnswers?: boolean }) {
+export function ResultView({ questions, score, maxScore, teacherComment, teacherName, showAnswers = true }: { questions: Q[]; score: number | null; maxScore: number; teacherComment: string | null; teacherName: string; /** Typed answers; written-on-paper scripts have none to show. */ showAnswers?: boolean }) {
   const pct = maxScore ? Math.round(((score ?? 0) / maxScore) * 100) : 0;
   return (
     <div className="space-y-4">
@@ -26,7 +26,7 @@ export function ResultView({ questions, score, maxScore, teacherComment, teacher
       <ol className="divide-y divide-line border border-line bg-white">
         {questions.map((q) => {
           const got = countedScore(q) ?? 0;
-          const answer = q.transcript ?? q.response;
+          const answer = q.response;
           return (
             <li key={q.questionId} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_90px]">
               <div className="min-w-0 text-sm">

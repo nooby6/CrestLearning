@@ -3,12 +3,15 @@ import type { AssessmentQuestion, AttemptStatus, Prisma, QuestionType } from "@p
 import prisma from "./prisma";
 import type { CurrentUser } from "./auth";
 import { hasAdminAccess } from "./roles";
+import { parseNumber } from "./exam-numbers";
+
+export { parseNumber };
 
 /**
- * Exams and CATs. A teacher sets questions (typed in, or read from an uploaded past paper and mark scheme),
- * students answer online or upload their written script, objective questions mark themselves, written
- * answers and scripts are marked by AI against the mark scheme, then the teacher checks every mark and
- * the office approves before anything reaches students and parents.
+ * Exams and CATs. A teacher sets questions (typed in, or read from an uploaded past paper and its mark scheme),
+ * students answer online or upload their written script. Multiple choice, numerical and short answers are checked
+ * against the mark scheme automatically; the teacher marks everything else, checks every mark, and the office
+ * approves before anything reaches students and parents.
  */
 
 export const KIND_LABEL = { EXAM: "Exam", CAT: "CAT" } as const;
@@ -23,7 +26,7 @@ export const QUESTION_TYPE_LABEL: Record<QuestionType, string> = {
 export const ATTEMPT_LABEL: Record<AttemptStatus, string> = {
   IN_PROGRESS: "Sitting it",
   SUBMITTED: "Handed in",
-  MARKING: "Being marked",
+  MARKING: "Handed in",
   MARKED: "Ready for the teacher",
   TEACHER_APPROVED: "Waiting for the office",
   RELEASED: "Results released",
@@ -93,24 +96,8 @@ const norm = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** The first number in what a student wrote: "9.81", "9,81", "1 200", "1,200", "-3", "2.5e3", "3/4", "½", "= 9.8 m/s²". */
-export function parseNumber(raw: string): number | null {
-  const s = raw.replace(/−/g, "-").trim();
-  if (/^[½¼¾]/.test(s)) return { "½": 0.5, "¼": 0.25, "¾": 0.75 }[s[0]]!;
-  const frac = s.match(/-?\d+\s*\/\s*\d+/);
-  const num = s.match(/-?\d{1,3}(?:[ ,]\d{3})+(?:\.\d+)?|-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?|-?\.\d+/);
-  if (frac && (!num || frac.index! <= num.index!)) {
-    const [a, b] = frac[0].split("/").map((x) => Number(x.trim()));
-    return b ? a / b : null;
-  }
-  if (!num) return null;
-  const t = num[0];
-  const n = /[ ,]\d{3}/.test(t) && !/^-?\d+,\d{1,2}$/.test(t) ? Number(t.replace(/[ ,]/g, "")) : Number(t.replace(",", "."));
-  return Number.isFinite(n) ? n : null;
-}
-
 /**
- * Marks multiple choice, numerical and short answers. Written answers return null (AI or the teacher marks them).
+ * Marks multiple choice, numerical and short answers. Written answers return null: the teacher marks them.
  * All-or-nothing: these question types carry their full marks or none.
  */
 export function autoMark(q: Pick<AssessmentQuestion, "type" | "answer" | "tolerance" | "marks">, response: string | null | undefined): number | null {
@@ -132,14 +119,14 @@ export function autoMark(q: Pick<AssessmentQuestion, "type" | "answer" | "tolera
   return accepted.includes(norm(r)) ? q.marks : 0;
 }
 
-/** The mark that counts for one answer. */
-export const countedScore = (a: { finalScore: number | null; autoScore: number | null; aiScore: number | null }) => a.finalScore ?? a.autoScore ?? a.aiScore ?? null;
+/** The mark that counts for one answer: the teacher's, else the automatic check's. */
+export const countedScore = (a: { finalScore: number | null; autoScore: number | null }) => a.finalScore ?? a.autoScore ?? null;
 
 /** Halves allowed, nothing below 0 or above the question's marks. */
 export const clampMark = (v: number, max: number) => Math.min(max, Math.max(0, Math.round(v * 2) / 2));
 
 export async function recomputeScore(attemptId: number, db: Prisma.TransactionClient | typeof prisma = prisma) {
-  const answers = await db.attemptAnswer.findMany({ where: { attemptId }, select: { finalScore: true, autoScore: true, aiScore: true } });
+  const answers = await db.attemptAnswer.findMany({ where: { attemptId }, select: { finalScore: true, autoScore: true } });
   const total = answers.reduce((a, x) => a + (countedScore(x) ?? 0), 0);
   await db.assessmentAttempt.update({ where: { id: attemptId }, data: { score: Math.round(total * 2) / 2 } });
   return total;
@@ -162,44 +149,37 @@ export function examWindow(a: { status: string; opensAt: Date | null; closesAt: 
 }
 
 /**
- * Hands in a script: marks what can be marked automatically, then either it is fully marked (online, objective
- * questions only) or it waits for AI marking. Safe to call twice.
+ * Hands in a script: checks what can be checked against the mark scheme (multiple choice, numbers, short
+ * answers typed online); everything else waits for the teacher. Safe to call twice.
  */
 export async function handIn(attemptId: number) {
   const attempt = await prisma.assessmentAttempt.findUnique({
     where: { id: attemptId },
-    include: { assessment: { include: { questions: true } }, answers: true, files: { select: { id: true } } },
+    include: { assessment: { include: { questions: true } }, answers: true },
   });
   if (!attempt || attempt.status !== "IN_PROGRESS") return attempt?.status ?? null;
   const qs = attempt.assessment.questions;
   const upload = attempt.assessment.answerMode === "UPLOAD";
   const byQ = new Map(attempt.answers.map((a) => [a.questionId, a]));
-  const needsAi = upload ? attempt.files.length > 0 : qs.some((q) => q.type === "LONG" && (byQ.get(q.id)?.response ?? "").trim());
   await prisma.$transaction(async (tx) => {
     for (const q of qs) {
-      const existing = byQ.get(q.id);
-      const auto = upload ? null : autoMark(q, existing?.response);
-      // A written answer left blank scores 0 without needing AI.
-      const blankLong = !upload && q.type === "LONG" && !(existing?.response ?? "").trim() ? 0 : null;
+      const typed = byQ.get(q.id)?.response ?? "";
+      // Written on paper: the teacher marks every question from the pages. Typed: objective answers are checked now,
+      // and a written answer left blank scores 0.
+      const auto = upload ? null : q.type === "LONG" ? (typed.trim() ? null : 0) : autoMark(q, typed);
       await tx.attemptAnswer.upsert({
         where: { attemptId_questionId: { attemptId, questionId: q.id } },
-        create: { attemptId, questionId: q.id, response: null, autoScore: auto ?? blankLong },
-        update: { autoScore: auto ?? blankLong },
+        create: { attemptId, questionId: q.id, response: null, autoScore: auto },
+        update: { autoScore: auto },
       });
     }
     await tx.assessmentAttempt.update({
       where: { id: attemptId },
-      data: {
-        status: needsAi ? "MARKING" : "MARKED",
-        submittedAt: new Date(),
-        maxScore: qs.reduce((a, q) => a + q.marks, 0),
-        aiStatus: needsAi ? "QUEUED" : "NONE",
-        aiError: null,
-      },
+      data: { status: "MARKED", submittedAt: new Date(), maxScore: qs.reduce((a, q) => a + q.marks, 0) },
     });
     await recomputeScore(attemptId, tx);
   });
-  return needsAi ? "MARKING" : "MARKED";
+  return "MARKED" as const;
 }
 
 /** Scripts still open after their time ran out are handed in as they stand (called when exam pages load). */
@@ -209,9 +189,8 @@ export async function handInOverdue(where: Prisma.AssessmentAttemptWhereInput = 
     select: { id: true },
     take: 50,
   });
-  const marking: number[] = [];
-  for (const a of overdue) if ((await handIn(a.id)) === "MARKING") marking.push(a.id);
-  return marking;
+  for (const a of overdue) await handIn(a.id);
+  return overdue.length;
 }
 
 /** Students a teacher may set work for in a subject: their active students in it (1:1 or in a group). */

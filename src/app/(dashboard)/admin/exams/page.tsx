@@ -4,17 +4,14 @@ import prisma from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { formatDate, fullName } from "@/lib/format";
 import { ATTEMPT_LABEL, ATTEMPT_TONE, KIND_LABEL, examWindow, handInOverdue } from "@/lib/exams";
-import { aiConfigured, markInBackground, resumeStuckMarking } from "@/lib/exam-ai";
 import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/primitives";
 import { ReleaseButton } from "@/components/exams/OfficeControls";
 
 export const metadata = { title: "Exams & CATs" };
-export const maxDuration = 300;
 
 export default async function AdminExamsPage() {
   await requireRole("admin");
-  markInBackground(await handInOverdue());
-  await resumeStuckMarking();
+  await handInOverdue();
   const [waiting, exams] = await Promise.all([
     prisma.assessmentAttempt.findMany({
       where: { status: "TEACHER_APPROVED" },
@@ -38,11 +35,6 @@ export default async function AdminExamsPage() {
         title="Exams & CATs"
         description="Teachers check every mark first. Results reach students and parents only when you release them here."
       />
-      {!aiConfigured() && (
-        <p className="mb-5 border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          AI marking is off: add ANTHROPIC_API_KEY in Vercel to read past papers and mark written answers and handwritten scripts. Until then, multiple choice and numbers mark themselves and teachers mark the rest by hand.
-        </p>
-      )}
       <Card title={`Waiting for your approval (${waiting.length})`} className="mb-6">
         {waiting.length === 0 ? (
           <p className="text-sm text-navy-400">Nothing waiting. Results appear here once a teacher approves them.</p>
@@ -110,7 +102,7 @@ export default async function AdminExamsPage() {
                     <td className="px-3 py-3 text-navy-600">{e.closesAt ? formatDate(e.closesAt, { year: undefined }) : "—"}</td>
                     <td className="px-4 py-3">
                       <span className="flex flex-wrap gap-1.5">
-                        {(["MARKING", "MARKED", "TEACHER_APPROVED", "RELEASED"] as const)
+                        {(["MARKED", "TEACHER_APPROVED", "RELEASED"] as const)
                           .filter((s) => count(s))
                           .map((s) => (
                             <Badge key={s} tone={ATTEMPT_TONE[s]}>

@@ -7,21 +7,19 @@ import { requireRole } from "@/lib/auth";
 import { formatDate, fullName } from "@/lib/format";
 import { formatTime } from "@/lib/schedule";
 import { ATTEMPT_LABEL, ATTEMPT_TONE, KIND_LABEL, examWindow, handInOverdue } from "@/lib/exams";
-import { aiConfigured, markInBackground, resumeStuckMarking } from "@/lib/exam-ai";
 import { fileInfo, setupOptions, toLocalInput } from "@/lib/exam-queries";
 import { Badge, Card, PageHeader } from "@/components/ui/primitives";
 import { SetupForm } from "@/components/exams/SetupForm";
 import { ExamStatusActions, PaperPanel, QuestionEditor } from "@/components/exams/ExamEditor";
 
 export const metadata = { title: "Exam" };
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 export default async function TeacherExamPage({ params, searchParams }: { params: { id: string }; searchParams: { tab?: string } }) {
   const me = await requireRole("teacher");
   const id = Number(params.id);
   if (!Number.isInteger(id)) notFound();
-  markInBackground(await handInOverdue({ assessmentId: id }));
-  await resumeStuckMarking({ assessmentId: id });
+  await handInOverdue({ assessmentId: id });
   const a = await prisma.assessment.findUnique({
     where: { id },
     include: {
@@ -90,7 +88,7 @@ export default async function TeacherExamPage({ params, searchParams }: { params
 
       {tab === "questions" && (
         <div className="space-y-6">
-          <Card title="Past paper" description="Upload a question paper and mark scheme to have the questions read in for you, or type the questions below. You can do both.">
+          <Card title="Past paper" description="Upload the question paper PDF and its questions are filled in below for you. Add the mark scheme PDF to fill in the answers. Or type the questions yourself; you can do both.">
             <PaperPanel
               assessmentId={a.id}
               paper={fileInfo(a.paper)}
@@ -98,7 +96,7 @@ export default async function TeacherExamPage({ params, searchParams }: { params
               importStatus={a.importStatus}
               importError={a.importError}
               editable={a.status === "DRAFT"}
-              aiReady={aiConfigured()}
+              hasQuestions={a.questions.length > 0}
             />
           </Card>
           <Card title="Questions" description={locked ? "Students have handed this in, so the questions are fixed." : "Students see the questions in this order."}>
@@ -150,7 +148,6 @@ export default async function TeacherExamPage({ params, searchParams }: { params
                       <span className="flex flex-wrap items-center gap-1.5">
                         <Badge tone={ATTEMPT_TONE[attempt.status]}>{attempt.status === "MARKED" ? "To check" : ATTEMPT_LABEL[attempt.status]}</Badge>
                         {attempt.officeNote && attempt.status === "MARKED" && <Badge tone="amber">Sent back</Badge>}
-                        {attempt.aiStatus === "FAILED" && <Badge tone="rose">AI couldn’t mark</Badge>}
                       </span>
                     ) : (
                       <span className="text-xs text-navy-400">Not started</span>
@@ -158,7 +155,7 @@ export default async function TeacherExamPage({ params, searchParams }: { params
                   </td>
                   <td className="px-3 py-3 text-navy-600">{attempt?.submittedAt ? `${formatDate(attempt.submittedAt, { weekday: "short", year: undefined })} ${formatTime(attempt.submittedAt)}` : "—"}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {attempt?.score != null && attempt.status !== "MARKING" ? `${attempt.score} / ${attempt.maxScore || max}` : "—"}
+                    {attempt?.score != null ? `${attempt.score} / ${attempt.maxScore || max}` : "—"}
                   </td>
                 </tr>
               ))}

@@ -7,7 +7,7 @@ export const PURPOSES = ["resource", "submission", "avatar", "exam", "script"] a
 export type Purpose = (typeof PURPOSES)[number];
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-/** Exam answer scripts: what AI marking can read. */
+/** Exam papers, mark schemes and answer scripts: PDFs and photos. */
 export const SCRIPT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 
 /** Who may upload what. "exam": question papers and mark schemes (staff); "script": a student's written answers. */

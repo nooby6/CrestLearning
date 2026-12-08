@@ -24,7 +24,7 @@ export default async function ParentResultPage({ params }: { params: { attemptId
         <ChevronLeft className="h-4 w-4" /> Exams & CATs
       </Link>
       <PageHeader eyebrow={`${KIND_LABEL[at.assessment.kind]} · ${at.assessment.subject.name}`} title={at.assessment.title} description={`${fullName(at.student.user)} · set by ${fullName(at.assessment.teacher.user)}`} />
-      <ResultView questions={questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(at.assessment.teacher.user)} />
+      <ResultView questions={questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(at.assessment.teacher.user)} showAnswers={at.assessment.answerMode === "ONLINE"} />
     </>
   );
 }

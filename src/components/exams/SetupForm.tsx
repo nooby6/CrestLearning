@@ -209,8 +209,8 @@ export function SetupForm({
       <div>
         <span className="label">How students answer</span>
         {segment("How students answer", v.answerMode, [
-          { value: "ONLINE", label: "Type answers in the portal", icon: Keyboard, hint: "Multiple choice and numbers mark themselves; written answers are marked by AI" },
-          { value: "UPLOAD", label: "Write on paper, upload it", icon: FileUp, hint: "Students upload a PDF or photos of their script; AI reads the handwriting and marks it" },
+          { value: "ONLINE", label: "Type answers in the portal", icon: Keyboard, hint: "Multiple choice, numbers and short answers are checked for you; you mark written answers" },
+          { value: "UPLOAD", label: "Write on paper, upload it", icon: FileUp, hint: "Students upload a PDF or photos of their pages; you mark them on screen" },
         ], (answerMode) => set({ answerMode }), published)}
       </div>
 

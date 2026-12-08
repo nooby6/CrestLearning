@@ -6,14 +6,12 @@ import { requireRole } from "@/lib/auth";
 import { formatDate, fullName } from "@/lib/format";
 import { formatTime } from "@/lib/schedule";
 import { KIND_LABEL, SUBMIT_GRACE_MS, examWindow, handIn } from "@/lib/exams";
-import { markInBackground } from "@/lib/exam-ai";
 import { scriptData } from "@/lib/exam-queries";
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { SitOnline, SitUpload, StartButton } from "@/components/exams/SitExam";
 import { ResultView } from "@/components/exams/ResultView";
 
 export const metadata = { title: "Exam" };
-export const maxDuration = 300;
 
 export default async function StudentExamPage({ params }: { params: { id: string } }) {
   const me = await requireRole("student");
@@ -27,7 +25,7 @@ export default async function StudentExamPage({ params }: { params: { id: string
   let at = await prisma.assessmentAttempt.findUnique({ where: { assessmentId_studentId: { assessmentId: id, studentId: me.id } }, include: { answers: true, files: { orderBy: { position: "asc" }, include: { file: true } } } });
   // Time ran out while away: hand in what was saved.
   if (at?.status === "IN_PROGRESS" && at.deadlineAt && Date.now() > +at.deadlineAt + SUBMIT_GRACE_MS) {
-    if ((await handIn(at.id)) === "MARKING") markInBackground([at.id]);
+    await handIn(at.id);
     at = await prisma.assessmentAttempt.findUnique({ where: { id: at.id }, include: { answers: true, files: { orderBy: { position: "asc" }, include: { file: true } } } });
   }
   const w = examWindow(a);
@@ -43,7 +41,7 @@ export default async function StudentExamPage({ params }: { params: { id: string
   let body: React.ReactNode;
   if (at?.status === "RELEASED") {
     const data = await scriptData(at.id);
-    body = <ResultView questions={data!.questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(a.teacher.user)} />;
+    body = <ResultView questions={data!.questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(a.teacher.user)} showAnswers={a.answerMode === "ONLINE"} />;
   } else if (at && at.status !== "IN_PROGRESS") {
     body = (
       <Card>

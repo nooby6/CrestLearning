@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { toast } from "react-toastify";
-import { ArrowDown, ArrowUp, Check, Loader2, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   closeAssessment,
   deleteAssessment,
@@ -33,10 +33,10 @@ export type EditorQuestion = {
 };
 
 const TYPES: { value: QType; label: string; hint: string }[] = [
-  { value: "MCQ", label: "Multiple choice", hint: "Marked instantly" },
-  { value: "NUMERIC", label: "Number", hint: "Marked instantly, with a tolerance" },
-  { value: "SHORT", label: "Short answer", hint: "A word or phrase, marked instantly" },
-  { value: "LONG", label: "Written answer", hint: "Marked by AI against your marking points" },
+  { value: "MCQ", label: "Multiple choice", hint: "Checked against the answer" },
+  { value: "NUMERIC", label: "Number", hint: "Checked, with a tolerance" },
+  { value: "SHORT", label: "Short answer", hint: "A word or phrase, checked" },
+  { value: "LONG", label: "Written answer", hint: "You mark it" },
 ];
 const letter = (i: number) => String.fromCharCode(65 + i);
 
@@ -193,15 +193,7 @@ function QuestionForm({ assessmentId, q, nextLabel, onDone }: { assessmentId: nu
       )}
       <div>
         <label className="label" htmlFor="q-scheme">
-          {type === "LONG" ? (
-            <>
-              Marking points <span className="text-rose-600">*</span>
-            </>
-          ) : (
-            <>
-              Note for marking <span className="font-normal text-navy-300">optional</span>
-            </>
-          )}
+          Mark scheme <span className="font-normal text-navy-300">optional · for you when marking, never shown to students</span>
         </label>
         <textarea
           id="q-scheme"
@@ -267,9 +259,8 @@ export function QuestionEditor({ assessmentId, questions, editable, canRemove }:
                   )}
                   {q.type === "SHORT" && q.answer && <p className="mt-1 text-xs font-semibold text-emerald-700">Accepts: {q.answer.split("|").join(" · ")}</p>}
                   {q.markScheme && <p className="mt-1 whitespace-pre-line text-xs text-navy-500">Marking: {q.markScheme}</p>}
-                  {((q.type !== "LONG" && !q.answer) || (q.type === "LONG" && !q.markScheme)) && (
-                    <p className="mt-1 text-xs font-semibold text-amber-700">{q.type === "LONG" ? "Add marking points" : "Add the correct answer"} before publishing.</p>
-                  )}
+                  {q.type !== "LONG" && !q.answer && <p className="mt-1 text-xs font-semibold text-amber-700">Add the correct answer, or make it a written answer you mark, before publishing.</p>}
+                  {q.type === "LONG" && <p className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-navy-400">You mark this</p>}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="text-xs font-semibold tabular-nums text-navy-500">
@@ -333,7 +324,7 @@ export function QuestionEditor({ assessmentId, questions, editable, canRemove }:
   );
 }
 
-/** Upload a past paper and its mark scheme, and have the questions read in. */
+/** Upload a past paper: its questions are read in at once. Upload the mark scheme: answers are filled in. */
 export function PaperPanel({
   assessmentId,
   paper,
@@ -341,7 +332,7 @@ export function PaperPanel({
   importStatus,
   importError,
   editable,
-  aiReady,
+  hasQuestions,
 }: {
   assessmentId: number;
   paper: FileInfo | null;
@@ -349,60 +340,73 @@ export function PaperPanel({
   importStatus: "NONE" | "QUEUED" | "RUNNING" | "DONE" | "FAILED";
   importError: string | null;
   editable: boolean;
-  aiReady: boolean;
+  hasQuestions: boolean;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const reading = importStatus === "QUEUED" || importStatus === "RUNNING";
-  useEffect(() => {
-    if (!reading) return;
-    const t = setInterval(() => router.refresh(), 4000);
-    return () => clearInterval(t);
-  }, [reading, router]);
   const attach = (patch: { paperFileId?: string | null; markSchemeFileId?: string | null }) =>
     start(async () => {
       const r = await setExamFiles(assessmentId, patch);
-      r.ok ? router.refresh() : toast.error(r.error);
+      if (r.ok) {
+        if (r.message && r.message !== "Saved") toast.success(r.message);
+      } else toast.error(r.error);
+      router.refresh();
     });
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <p className="label">Question paper</p>
-          <FileDrop purpose="exam" value={paper ? [paper] : []} onChange={(f) => attach({ paperFileId: f[0]?.id ?? null })} accept=".pdf,image/*" hint="PDF. Students see it while they sit the exam." />
+          <p className="label">Question paper (PDF)</p>
+          <FileDrop purpose="exam" value={paper ? [paper] : []} onChange={(f) => attach({ paperFileId: f[0]?.id ?? null })} accept=".pdf" hint="Its questions are filled in below. Students can open it during the exam for diagrams." />
         </div>
         <div>
-          <p className="label">Mark scheme</p>
-          <FileDrop purpose="exam" value={markScheme ? [markScheme] : []} onChange={(f) => attach({ markSchemeFileId: f[0]?.id ?? null })} accept=".pdf,image/*" hint="PDF. Never shown to students." />
+          <p className="label">Mark scheme (PDF)</p>
+          <FileDrop purpose="exam" value={markScheme ? [markScheme] : []} onChange={(f) => attach({ markSchemeFileId: f[0]?.id ?? null })} accept=".pdf" hint="Fills in the answers. Never shown to students." />
         </div>
       </div>
-      {editable && paper && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={pending || reading || !aiReady}
-            onClick={() =>
-              start(async () => {
-                const r = await readQuestionsFromPaper(assessmentId);
-                r.ok ? toast.success(r.message) : toast.error(r.error);
-              })
-            }
-          >
-            {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {reading ? "Reading the paper…" : "Read questions from the paper"}
-          </button>
-          <p className="max-w-md text-xs text-navy-500">
-            {!aiReady
-              ? "AI isn’t switched on yet, so add the questions yourself below."
-              : reading
-                ? "This takes a minute or two. You can leave this page."
-                : "AI reads each question, its marks and the mark scheme. Check every question before publishing."}
-          </p>
-        </div>
+      {pending && (
+        <p className="flex items-center gap-2 text-sm text-navy-600">
+          <Loader2 className="h-4 w-4 animate-spin" /> Reading the PDF…
+        </p>
       )}
-      {importStatus === "FAILED" && importError && <p className="border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{importError}</p>}
-      {importStatus === "DONE" && editable && <p className="text-xs text-emerald-700">Questions read from the paper are below. Check the answers and marks for each one.</p>}
+      {!pending && importStatus === "FAILED" && importError && <p className="border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{importError}</p>}
+      {!pending && importStatus === "DONE" && editable && (
+        <p className="border border-gold-300 bg-gold-50 px-3 py-2 text-sm text-navy-800">
+          Questions were read from the paper. Check each one below: the wording, the marks, the question type and the correct answer. Diagrams aren’t copied, so students open the paper for those.
+        </p>
+      )}
+      {editable && paper && hasQuestions && (
+        <button
+          type="button"
+          className="text-xs font-semibold text-navy-600 underline-offset-2 hover:underline"
+          disabled={pending}
+          onClick={() =>
+            confirm("Read the paper again? Its questions are added after the ones already here.") &&
+            start(async () => {
+              const r = await readQuestionsFromPaper(assessmentId);
+              r.ok ? toast.success(r.message) : toast.error(r.error);
+              router.refresh();
+            })
+          }
+        >
+          Read the paper again
+        </button>
+      )}
+      {editable && paper && !hasQuestions && importStatus !== "FAILED" && !pending && (
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() =>
+            start(async () => {
+              const r = await readQuestionsFromPaper(assessmentId);
+              r.ok ? toast.success(r.message) : toast.error(r.error);
+              router.refresh();
+            })
+          }
+        >
+          Fill in the questions from the paper
+        </button>
+      )}
     </div>
   );
 }

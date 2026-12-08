@@ -47,7 +47,7 @@ export default async function AdminScriptPage({ params }: { params: { attemptId:
             <ScriptFiles files={at.files.map((f) => f.file)} />
           </Card>
         )}
-        <ResultView questions={questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(a.teacher.user)} />
+        <ResultView questions={questions} score={at.score} maxScore={at.maxScore} teacherComment={at.teacherComment} teacherName={fullName(a.teacher.user)} showAnswers={a.answerMode === "ONLINE"} />
       </div>
     </>
   );

@@ -4,18 +4,15 @@ import prisma from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { KIND_LABEL, examWindow, handInOverdue } from "@/lib/exams";
-import { markInBackground, resumeStuckMarking } from "@/lib/exam-ai";
 import { Badge, EmptyState, PageHeader } from "@/components/ui/primitives";
 
 export const metadata = { title: "Exams & CATs" };
-export const maxDuration = 300;
 
 const WINDOW = { draft: ["Draft", "slate"], upcoming: ["Opens soon", "navy"], open: ["Open", "green"], closed: ["Closed", "slate"] } as const;
 
 export default async function TeacherExamsPage() {
   const me = await requireRole("teacher");
-  markInBackground(await handInOverdue({ assessment: { teacherId: me.id } }));
-  await resumeStuckMarking();
+  await handInOverdue({ assessment: { teacherId: me.id } });
   const exams = await prisma.assessment.findMany({
     where: { teacherId: me.id },
     include: { subject: true, _count: { select: { targets: true, questions: true } }, attempts: { select: { status: true } } },
@@ -26,7 +23,7 @@ export default async function TeacherExamsPage() {
       <PageHeader
         eyebrow="Teacher portal"
         title="Exams & CATs"
-        description="Set questions or upload a past paper. Multiple choice and numbers mark themselves, AI marks written answers and handwritten scripts, and you check every mark before the office releases results."
+        description="Type your questions, or upload a past paper PDF and its questions are filled in for you. Multiple choice, numbers and short answers are checked against your mark scheme; you mark the rest and check every mark before the office releases results."
         actions={
           <Link href="/teacher/exams/new" className="btn-primary">
             <Plus className="h-4 w-4" /> New exam or CAT

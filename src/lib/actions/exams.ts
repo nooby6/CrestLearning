@@ -7,7 +7,7 @@ import prisma from "@/lib/prisma";
 import { assertRole } from "@/lib/auth";
 import { hasAdminAccess } from "@/lib/roles";
 import { canManageAssessment, clampMark, countedScore, deadlineFor, eligibleStudents, examWindow, handIn, recomputeScore, SUBMIT_GRACE_MS } from "@/lib/exams";
-import { aiConfigured, importInBackground, markInBackground } from "@/lib/exam-ai";
+import { ImportError, applyMarkScheme, importQuestionsFromPaper } from "@/lib/exam-import";
 import { zonedToUtc } from "@/lib/schedule";
 
 type Result<T = undefined> = { ok: true; data?: T; message?: string } | { ok: false; error: string; fieldErrors?: Record<string, string> };
@@ -148,7 +148,6 @@ const QuestionInput = z
     }
     if (q.type === "NUMERIC" && (!q.answer || !Number.isFinite(Number(q.answer.replace(",", "."))))) ctx.addIssue({ code: "custom", path: ["answer"], message: "Give the correct number" });
     if (q.type === "SHORT" && !q.answer) ctx.addIssue({ code: "custom", path: ["answer"], message: "Give the accepted answer(s)" });
-    if (q.type === "LONG" && !q.markScheme) ctx.addIssue({ code: "custom", path: ["markScheme"], message: "Add the marking points so it can be marked" });
   });
 export type QuestionInputT = z.input<typeof QuestionInput>;
 
@@ -221,35 +220,60 @@ export async function moveQuestion(questionId: number, dir: -1 | 1): Promise<Res
   }
 }
 
-/** Attach (or clear) the question paper and mark scheme PDFs. */
+/**
+ * Attach (or clear) the question paper and mark scheme. A new question paper on a draft with no questions yet
+ * is read straight away; a new mark scheme fills in answers the questions don't have yet.
+ */
 export async function setExamFiles(assessmentId: number, files: { paperFileId?: string | null; markSchemeFileId?: string | null }): Promise<Result> {
   try {
-    const { me } = await manageable(assessmentId);
+    const { me, a } = await manageable(assessmentId);
     for (const id of [files.paperFileId, files.markSchemeFileId]) {
       if (!id) continue;
       const f = await prisma.storedFile.findUnique({ where: { id }, select: { purpose: true, ownerId: true } });
       if (!f || f.purpose !== "exam" || (f.ownerId !== me.id && !hasAdminAccess(me))) return { ok: false, error: "That file couldn’t be attached. Upload it again." };
     }
-    await prisma.assessment.update({ where: { id: assessmentId }, data: files });
+    await prisma.assessment.update({ where: { id: assessmentId }, data: { ...files, importError: null } });
+    let message = "Saved";
+    try {
+      const count = await prisma.assessmentQuestion.count({ where: { assessmentId } });
+      if (files.paperFileId && files.paperFileId !== a.paperFileId && a.status === "DRAFT" && !count) {
+        const n = await importQuestionsFromPaper(assessmentId);
+        await prisma.assessment.update({ where: { id: assessmentId }, data: { importStatus: "DONE" } });
+        message = `${n} ${n === 1 ? "question" : "questions"} read from the paper · check each one`;
+      } else if (files.markSchemeFileId && files.markSchemeFileId !== a.markSchemeFileId && count) {
+        const n = await applyMarkScheme(assessmentId);
+        message = n ? `Answers filled in for ${n} ${n === 1 ? "question" : "questions"} from the mark scheme · check each one` : "Mark scheme saved. No answers could be matched to the question numbers, so add them yourself.";
+      }
+    } catch (e) {
+      const why = e instanceof ImportError ? e.message : "That PDF couldn’t be read. Type the questions in instead.";
+      await prisma.assessment.update({ where: { id: assessmentId }, data: { importStatus: "FAILED", importError: why } });
+      refresh();
+      return { ok: false, error: why };
+    }
     refresh();
-    return { ok: true, message: "Files saved" };
+    return { ok: true, message };
   } catch (e) {
     return fail(e);
   }
 }
 
-/** Reads the uploaded paper (and mark scheme) into questions, in the background. */
+/** Reads the uploaded question paper again (adding its questions after any already there). */
 export async function readQuestionsFromPaper(assessmentId: number): Promise<Result> {
   try {
     const { a } = await manageable(assessmentId);
     if (!a.paperFileId) return { ok: false, error: "Upload the question paper first." };
     if (a.status !== "DRAFT") return { ok: false, error: "Questions can only be read in while it’s a draft." };
-    if (!aiConfigured()) return { ok: false, error: "Reading papers needs AI, which isn’t switched on yet. Add the questions yourself, or ask the office to add the Anthropic API key." };
-    if (a.importStatus === "RUNNING" || a.importStatus === "QUEUED") return { ok: false, error: "Already reading the paper." };
-    await prisma.assessment.update({ where: { id: assessmentId }, data: { importStatus: "QUEUED", importError: null } });
-    importInBackground(assessmentId);
-    refresh();
-    return { ok: true, message: "Reading the paper · questions appear here in a minute or two" };
+    try {
+      const n = await importQuestionsFromPaper(assessmentId);
+      await prisma.assessment.update({ where: { id: assessmentId }, data: { importStatus: "DONE", importError: null } });
+      refresh();
+      return { ok: true, message: `${n} ${n === 1 ? "question" : "questions"} read from the paper · check each one` };
+    } catch (e) {
+      const why = e instanceof ImportError ? e.message : "That PDF couldn’t be read. Type the questions in instead.";
+      await prisma.assessment.update({ where: { id: assessmentId }, data: { importStatus: "FAILED", importError: why } });
+      refresh();
+      return { ok: false, error: why };
+    }
   } catch (e) {
     return fail(e);
   }
@@ -265,8 +289,8 @@ export async function publishAssessment(id: number): Promise<Result> {
     ]);
     if (!questions.length) return { ok: false, error: "Add at least one question first." };
     if (!targets) return { ok: false, error: "Choose who sits it first." };
-    const unmarkable = questions.find((q) => (q.type !== "LONG" && !q.answer) || (q.type === "LONG" && !q.markScheme));
-    if (unmarkable) return { ok: false, error: `Question ${unmarkable.label} has no ${unmarkable.type === "LONG" ? "mark scheme" : "correct answer"} yet.` };
+    const unchecked = questions.find((q) => q.type !== "LONG" && !q.answer);
+    if (unchecked) return { ok: false, error: `Question ${unchecked.label} has no correct answer to check against. Add it, or make it a written answer you mark yourself.` };
     if (a.closesAt && +a.closesAt <= Date.now()) return { ok: false, error: "The closing time has passed. Change it first." };
     await prisma.assessment.update({ where: { id }, data: { status: "PUBLISHED" } });
     refresh();
@@ -282,9 +306,7 @@ export async function closeAssessment(id: number): Promise<Result> {
     await manageable(id);
     await prisma.assessment.update({ where: { id }, data: { status: "CLOSED" } });
     const open = await prisma.assessmentAttempt.findMany({ where: { assessmentId: id, status: "IN_PROGRESS" }, select: { id: true } });
-    const marking: number[] = [];
-    for (const x of open) if ((await handIn(x.id)) === "MARKING") marking.push(x.id);
-    markInBackground(marking);
+    for (const x of open) await handIn(x.id);
     refresh();
     return { ok: true, message: open.length ? `Closed · ${open.length} unfinished ${open.length === 1 ? "script was" : "scripts were"} handed in` : "Closed" };
   } catch (e) {
@@ -379,8 +401,7 @@ export async function submitAttempt(attemptId: number, answers?: { questionId: n
     if (answers?.length && !tooLate(at)) await saveAnswers(attemptId, answers);
     if (at.assessment.answerMode === "UPLOAD" && !tooLate(at) && !(await prisma.attemptFile.count({ where: { attemptId } })))
       return { ok: false, error: "Upload your answer pages first." };
-    const status = await handIn(attemptId);
-    if (status === "MARKING") markInBackground([attemptId]);
+    await handIn(attemptId);
     refresh();
     return { ok: true, message: "Handed in · your teacher will release your marks once they are checked" };
   } catch (e) {
@@ -407,7 +428,7 @@ export async function saveMarks(attemptId: number, input: MarksInputT, approve =
   try {
     const { me, at } = await manageableAttempt(attemptId);
     if (at.status === "RELEASED") return { ok: false, error: "These results have been released and can’t change." };
-    if (at.status === "IN_PROGRESS" || at.status === "SUBMITTED" || at.status === "MARKING") return { ok: false, error: "Wait until it has been handed in and marked." };
+    if (at.status === "IN_PROGRESS") return { ok: false, error: "Wait until it has been handed in." };
     const p = MarksInput.safeParse(input);
     if (!p.success) return { ok: false, error: "Check the marks." };
     const qs = new Map(at.assessment.questions.map((q) => [q.id, q]));
@@ -440,20 +461,6 @@ export async function saveMarks(attemptId: number, input: MarksInputT, approve =
     }
     refresh();
     return { ok: true, message: approve ? "Approved · sent to the office to release" : "Marks saved" };
-  } catch (e) {
-    return fail(e);
-  }
-}
-
-export async function markAgain(attemptId: number): Promise<Result> {
-  try {
-    const { at } = await manageableAttempt(attemptId);
-    if (!["MARKED", "MARKING"].includes(at.status)) return { ok: false, error: "Only scripts not yet approved can be marked again." };
-    if (!aiConfigured()) return { ok: false, error: "AI marking isn’t switched on yet. Mark it by hand, or ask the office to add the Anthropic API key." };
-    await prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: "MARKING", aiStatus: "QUEUED", aiError: null } });
-    markInBackground([attemptId]);
-    refresh();
-    return { ok: true, message: "Marking again · this takes a minute or two" };
   } catch (e) {
     return fail(e);
   }
